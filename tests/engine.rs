@@ -1,5 +1,8 @@
 //! The scan engine: ordering, the sudo flow, the --fail-on threshold.
 
+// Helpers outside #[test] fns fail by panicking too; clippy.toml only covers #[test] fns.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 mod common;
 
 use zaza::check::{Outcome, Status};

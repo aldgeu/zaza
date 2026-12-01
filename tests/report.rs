@@ -1,3 +1,6 @@
+// Helpers outside #[test] fns fail by panicking too; clippy.toml only covers #[test] fns.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use zaza::check::{Outcome, Status};
 use zaza::report::{self, CheckResult};
 

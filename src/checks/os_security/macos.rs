@@ -338,9 +338,9 @@ fn firewall(ctx: &Ctx) -> Result<Outcome, Problem> {
     }
     let stealth = ctx.run_ok(SOCKETFILTERFW, &["--getstealthmode"])?;
     let text = stealth.text().to_lowercase();
-    if text.contains("Stealth Mode is on") || text.contains("Stealth Mode enabled") {
+    if text.contains("stealth mode is on") || text.contains("stealth mode enabled") {
         Ok(Outcome::pass("Firewall and Stealth Mode are on"))
-    } else if text.contains("Stealth Mode is off") || text.contains("Stealth Mode disabled") {
+    } else if text.contains("stealth mode is off") || text.contains("stealth mode disabled") {
         Ok(Outcome::warn("Firewall is on, Stealth Mode is off"))
     } else {
         Err(unexpected(SOCKETFILTERFW, &stealth, "unexpected output"))

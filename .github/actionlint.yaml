@@ -1,0 +1,7 @@
+# We use GitHub-hosted runners only. actionlint (1.7.12, latest release) does not know
+# the GitHub-hosted `ubuntu-26.04` label yet: https://github.com/rhysd/actionlint/issues/682
+# Listing it here is actionlint's way to accept a label it doesn't know; every other
+# label is still checked. Delete this file once a release knows `ubuntu-26.04`.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

@@ -1,6 +1,9 @@
 //! End-to-end tests of the command-line surface. They never run a real scan
 //! (that would inspect the test machine); scans are tested in engine.rs with a fake machine.
 
+// Helpers outside #[test] fns fail by panicking too; clippy.toml only covers #[test] fns.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use clap::CommandFactory;
 use std::process::{Command, Output};
 

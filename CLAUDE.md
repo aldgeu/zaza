@@ -65,7 +65,3 @@ This repo is public. Everything committed, including commit messages, PR text, a
 ## Repository security
 
 Secret scanning, workflow hardening, blob checks, rulesets and CODEOWNERS: @.claude/memory/repository-security.md
-
-## TODO
-
-- Verify commit signatures in CI against a committed `allowed_signers` file (`git verify-commit` with `gpg.ssh.allowedSignersFile`). GitHub's "Verified" badge only proves some registered key signed; this would prove it was a maintainer key. Put the file under CODEOWNERS and add the job to the `protect-main` required status checks.

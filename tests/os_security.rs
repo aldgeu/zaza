@@ -1,3 +1,6 @@
+// Helpers outside #[test] fns fail by panicking too; clippy.toml only covers #[test] fns.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 mod common;
 
 use common::*;
