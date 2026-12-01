@@ -1,0 +1,19 @@
+# Default owner for everything
+*                       @aldgeu
+
+# Security-sensitive paths: changes here always need owner review
+/.github/               @aldgeu
+/.githooks/             @aldgeu
+/.claude/               @aldgeu
+/.gitignore             @aldgeu
+/CLAUDE.md              @aldgeu
+/AGENTS.md              @aldgeu
+
+# Supply chain: dependencies, toolchain, build scripts
+/Cargo.toml             @aldgeu
+/Cargo.lock             @aldgeu
+/rust-toolchain.toml    @aldgeu
+build.rs                @aldgeu
+
+# Test fixtures are a classic hiding place for payloads
+/tests/fixtures/        @aldgeu

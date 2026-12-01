@@ -1,0 +1,42 @@
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "fullHeight": true,
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.envrc)",
+      "Read(**/.env.*)",
+      "Edit(**/.env)",
+      "Edit(**/.envrc)",
+      "Edit(**/.env.*)",
+      "Write(**/.env)",
+      "Write(**/.envrc)",
+      "Write(**/.env.*)",
+      "MultiEdit(**/.env)",
+      "MultiEdit(**/.envrc)",
+      "MultiEdit(**/.env.*)"
+    ]
+  },
+  "enabledPlugins": {
+    "claude-code-setup@claude-plugins-official": true,
+    "claude-security@claude-plugins-official": true,
+    "claude-md-management@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true,
+    "code-simplifier@claude-plugins-official": true,
+    "feature-dev@claude-plugins-official": true,
+    "security-guidance@claude-plugins-official": true,
+    "context7@claude-plugins-official": true,
+    "commit-commands@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true,
+    "github@claude-plugins-official": true,
+    "skill-creator@claude-plugins-official": true,
+    "rust-lsp@claude-plugins-official": true
+  },
+  "tui": "fullscreen",
+  "autoCompactEnabled": true,
+  "autoMemoryEnabled": true,
+  "autoMemoryDirectory": ".claude/memory",
+  "sandbox": { "enabled": true, "network": { "allowLocalBinding": true } }
+}
