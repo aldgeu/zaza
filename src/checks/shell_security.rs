@@ -1,7 +1,8 @@
 //! Shell Security: login shell, sudo behaviour, SSH keys and their permissions,
 //! secrets in shell startup files.
 
-use crate::checks::support::{file_name, literal_assignments, startup_files, unix_only};
+use crate::checks::secret_names::{is_secret_name, literal_assignments, secret_env_names};
+use crate::checks::support::{file_name, startup_files, unix_only};
 use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
 use crate::engine::ctx::{Ctx, Os, Sudo, unexpected};
 use std::path::Path;
@@ -73,10 +74,11 @@ pub static CHECKS: &[Check] = &[
         id: "shell.exported-secrets",
         category: Category::ShellSecurity,
         name: "Secrets in shell startup files",
-        rationale: "An API key written into ~/.zshrc or a similar file is plain text on disk and \
-                    is exported to every program you start, including AI agents and the commands \
-                    they run. All common shells' startup files are checked, not only your login \
-                    shell's. zaza reports the file, line and variable name, never the value.",
+        rationale: "An API key or token written into ~/.zshrc or a similar file is plain text on \
+                    disk and is exported to every program you start, including AI agents and the \
+                    commands they run; LLM API keys in shell files are a direct target. All \
+                    common shells' startup files are checked, not only your login shell's. zaza \
+                    reports the file, line and variable name, never the value.",
         fix: "Remove the value from the file and load it when needed instead, e.g. \
               `export OPENAI_API_KEY=\"$(security find-generic-password -s openai -w)\"` \
               (macOS keychain) or a password manager CLI such as `op read`. Then rotate the key: \
@@ -84,6 +86,21 @@ pub static CHECKS: &[Check] = &[
         gates: &[Status::Fail],
         sudo_commands: &[],
         run: exported_secrets,
+    },
+    Check {
+        id: "shell.env-secrets",
+        category: Category::ShellSecurity,
+        name: "Secrets in the shell environment",
+        rationale: "Variables named like a token, key, secret or password in the environment zaza \
+                    was started from are visible to every program that shell starts, including AI \
+                    agents, their tools and install scripts, even when they were loaded from the \
+                    keychain. zaza lists the names, never the values.",
+        fix: "Export secrets only for the command that needs them (`OPENAI_API_KEY=$(…) tool`), \
+              or use a tool that injects them per process (`op run`, `aws-vault exec`), instead \
+              of exporting them in your shell.",
+        gates: &[Status::Warn],
+        sudo_commands: &[],
+        run: env_secrets,
     },
 ];
 
@@ -295,15 +312,11 @@ fn uses_key_agent(ctx: &Ctx) -> Result<bool, Problem> {
 
 // ---- shell.exported-secrets -------------------------------------------------------------
 
-/// Variable names that hold a secret, matched by suffix. Extend this list for new kinds.
-const SECRET_NAME_SUFFIXES: &[&str] = &["_API_KEY"];
-
 fn exported_secrets(ctx: &Ctx) -> Result<Outcome, Problem> {
     unix_only(ctx)?;
     let files = startup_files(ctx)?;
-    let found = literal_assignments(&files, |name| {
-        SECRET_NAME_SUFFIXES.iter().any(|s| name.ends_with(s))
-    });
+    // AWS credential variables are reported by `aws.env-keys`.
+    let found = literal_assignments(&files, |n| is_secret_name(n) && !n.starts_with("AWS_"));
     Ok(if !found.is_empty() {
         Outcome::fail(format!(
             "secret written in plain text: {}",
@@ -313,8 +326,24 @@ fn exported_secrets(ctx: &Ctx) -> Result<Outcome, Problem> {
         Outcome::pass("no shell startup files")
     } else {
         Outcome::pass(format!(
-            "no API keys written in {} shell startup file(s)",
+            "no secrets written in {} shell startup file(s)",
             files.len()
+        ))
+    })
+}
+
+// ---- shell.env-secrets ------------------------------------------------------------------
+
+fn env_secrets(ctx: &Ctx) -> Result<Outcome, Problem> {
+    unix_only(ctx)?;
+    let vars = ctx.env_vars();
+    let names = secret_env_names(&vars);
+    Ok(if names.is_empty() {
+        Outcome::pass("no secret-looking variables in your shell environment")
+    } else {
+        Outcome::warn(format!(
+            "secret-looking variables in your shell environment: {}",
+            names.join(", ")
         ))
     })
 }

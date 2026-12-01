@@ -17,6 +17,10 @@ anstyle = "=1.0.14"
 clap = { version = "=4.6.8", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
+# Bun's ~/.bunfig.toml. Read-only: no `display` (writer) feature.
+toml = { version = "=1.2.1", default-features = false, features = ["std", "parse", "serde"] }
+# pnpm's config.yaml and Yarn 2+'s .yarnrc.yml. No `encoding` feature: the files are UTF-8.
+yaml-rust2 = { version = "=0.13.0", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

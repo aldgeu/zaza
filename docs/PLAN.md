@@ -9,8 +9,9 @@ A single read-only command, `zaza`, that a developer runs on their MacBook to se
 Principles:
 - **Read-only.** zaza never installs, changes or deletes anything. It prints what to do instead. The only file it writes is the JSON report, when asked.
 - **Built-in checks only.** Checks are compiled into the binary. Configuration (later) may turn checks on/off and tune thresholds, never define commands to run.
+- **Dependencies** beyond clap/serde/anstyle: `toml =1.2.1` (Bun config) and `yaml-rust2 =0.13.0` (pnpm, Yarn config), chosen after an ecosystem check (downloads, dependents, activity, archived status).
 - **No secrets in output.** Details name the setting, never file contents, credential values or user names. Paths under the home folder are shown as `~/…`. Credential helper values and URL user info are never echoed. SSH key files are read only up to their first 200 bytes, enough to see whether they are encrypted, never the key material.
-- **Offline**, except Apple's own `softwareupdate --list`.
+- **Offline**, except Apple's own `softwareupdate --list` and `gh auth status`, which checks the token with GitHub. Third-party tools are run only where no file can answer (`gh`, `docker ps`, `<tool> --version` as a last resort).
 
 ## Command line
 
@@ -83,7 +84,10 @@ Additional macOS rows (`checks/os_security/macos/{sharing,privacy}.rs`):
 | `shell.sudo-timeout` | `sudo -V` as root (**needs sudo**) | 0 Pass, > 0 Warn, never expires Fail |
 | `shell.ssh-permissions` | file modes; a file is a private key by name (`id_*`, `*.pem`, `*.key`) or by its first line | `~/.ssh` not 700, private keys not 600, or other files writable by others Fail |
 | `shell.ssh-keys` | first 200 bytes of each file in `~/.ssh`: OpenSSH keys without a passphrase start with the fixed base64 text of `openssh-key-v1` + cipher `none`; PEM keys have a `Proc-Type: 4,ENCRYPTED` line when encrypted; PKCS#8 says `ENCRYPTED` in the header. No base64 decoding, no dependency. | No passphrase on an `id_*` key Fail, on another key Warn; unknown format Info. No key files and `IdentityAgent` in `~/.ssh/config`: Pass (agent). |
-| `shell.exported-secrets` | `.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.bash_profile`, `.bash_login`, `.bashrc`, `.profile`, `.config/fish/config.fish`, whatever the login shell is | A literal value for a name ending in `_API_KEY` (`export`, plain, `typeset -x`, fish `set -gx`, `launchctl setenv`) Fail with file, line and name. Values filled in at runtime (`$(…)`, `${…}`, backticks, fish `(…)`) are fine. More name suffixes go into `SECRET_NAME_SUFFIXES`. |
+| `shell.env-secrets` | names of variables in the environment zaza runs in that look like secrets (`checks/secret_names.rs`) | Any Warn, names only. |
+| `shell.exported-secrets` | `.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.bash_profile`, `.bash_login`, `.bashrc`, `.profile`, `.config/fish/config.fish`, whatever the login shell is | A literal value for a secret-looking name (`export`, plain, `typeset -x`, fish `set -gx`, `launchctl setenv`) Fail with file, line and name; `AWS_*` is left to `aws.env-keys`. Values filled in at runtime (`$(…)`, `${…}`, backticks, fish `(…)`) are fine. |
+
+**Secret names** (`checks/secret_names.rs`, shared with the future repository checks): a name is a secret when one of its `_`-separated parts is TOKEN, KEY, SECRET, PASSWORD, PASSWD, APIKEY or CREDENTIALS, or ends in TOKEN/SECRET/APIKEY (`env | grep -iE 'token\|key\|secret'`), minus a short list of known non-secrets (`SSH_AUTH_SOCK`, `AWS_ACCESS_KEY_ID`). The same module parses shell assignments.
 
 ### Network Security (`checks/network.rs`)
 
@@ -92,12 +96,15 @@ Additional macOS rows (`checks/os_security/macos/{sharing,privacy}.rs`):
 | `net.listening-ports` | `netstat -anv -p tcp` (all users' sockets and their process, no sudo) combined with `lsof +c 0 -nP -iTCP -sTCP:LISTEN -F cn` (full process names, own processes only) | Non-loopback listener of an app Warn; of a macOS daemon (`rapportd`, `ControlCenter`, …) Info; all on localhost Pass. **Gotcha:** on macOS 27, `netstat` started from an ad-hoc-signed binary (a local build) prints nothing at all; then only lsof's own-process view is used and the detail says so. |
 | `net.netrc` | `~/.netrc` (only the `password` keyword is counted) and its mode | Passwords in it or mode not 600 Fail; exists without passwords Info. |
 
-### Git Global Security / Git Local Security (`checks/git/`)
+### Git/GitHub Security and Git Local Security (`checks/git/`)
 
 | Id | Source | Result |
 |---|---|---|
-| `git-global.credential-store` | `git -C / config --show-scope --get-regexp '^credential\..*helper$'` (system + global scopes; an empty value resets the list), `~/.git-credentials`, `~/.config/git/credentials` | `store` in system or global config, or a credential file present, Fail. Git: Homebrew's first; `/usr/bin/git` only when `xcode-select -p` succeeds (otherwise it is a stub that opens an install dialog). |
-| `git-local.credential-store` | same command with `-C DIR`, local and worktree scopes | `store` Fail; not a repository or another owner's repository Skip. |
+| `git.credential-store` | `git -C / config --show-scope --get-regexp '^credential\..*helper$'` (system + global scopes; an empty value resets the list), `~/.git-credentials`, `~/.config/git/credentials` | `store` in system or global config, or a credential file present, Fail. Git: Homebrew's first; `/usr/bin/git` only when `xcode-select -p` succeeds (otherwise it is a stub that opens an install dialog). Helper commands and URL user info are never shown. |
+| `git.hooks-path` | `core.hookspath` in system/global config | Not set Pass; set and private Info; folder missing or relative path Warn; writable by others Fail. |
+| `git.gh-token` | `gh auth status --json hosts` (`tokenSource`, `refreshable`; no `--show-token`) | Token not in the keyring (e.g. `oauth_token`: plain text in `hosts.yml`) Fail; `workflow` in its scopes Fail (fix: `gh auth refresh --remove-scopes workflow`); not refreshable (not expiring) Warn; not logged in Info; no gh Skip. Account names are not shown. |
+| `git.gh-telemetry` | `gh config list` (`telemetry=enabled\|disabled\|log`); `GH_TELEMETRY` / `DO_NOT_TRACK` in the environment | `enabled` Warn. |
+| `git-local.credential-store` | same as `git.credential-store` with `-C DIR`, local and worktree scopes | `store` Fail; not a repository or another owner's repository Skip. |
 
 ### Brew Security (`checks/brew.rs`, macOS)
 
@@ -106,15 +113,25 @@ Additional macOS rows (`checks/os_security/macos/{sharing,privacy}.rs`):
 | `brew.install` | `/opt/homebrew/bin/brew` or `/usr/local/bin/brew` exists (moved from Shell Security) | Info |
 | `brew.last-update` | newest modification time of `<repository>/.git/FETCH_HEAD` and `~/Library/Caches/Homebrew/api/{formula,cask}_names.txt` (`HOMEBREW_CACHE` respected); `brew` is never run | Older than 7 days Warn; no record Warn. |
 
-### NPM Security (`checks/npm.rs`)
+### Node/JS Security (`checks/node/`)
 
-All read `~/.npmrc`; Skip when there is neither npm on `PATH` nor `~/.npmrc`.
+Per tool: is it on the latest major (below it Fail; the latest majors are `ZAZA_LATEST_{NPM,PNPM,YARN,BUN}_MAJOR` in `.cargo/config.toml`, bumped each release), and does its **global** config keep new and unvetted packages out (Warn). Project config is not read. A missing tool: version Info, settings Skip. Minimum release age: **3 days**.
 
-| Id | Result |
-|---|---|
-| `npm.auth-token` | `_authToken`, `_auth` or `_password` with a literal value (not `${…}`) Fail, shown by line and key only. |
-| `npm.ignore-scripts` | `ignore-scripts=true` Pass, otherwise Warn. |
-| `npm.registry` | `http://` registry or `strict-ssl=false` Fail. |
+Version without running the tool where possible: Homebrew's `Cellar/<tool>/<version>` path, else the tool's own `package.json`, else `<tool> --version`.
+
+| Id | Config (verified by letting each tool write it) | Result |
+|---|---|---|
+| `node.npm-version` | | below 12 Fail |
+| `node.npm-release-age` | `~/.npmrc` over `$PREFIX/etc/npmrc` (`NPM_CONFIG_USERCONFIG` / `NPM_CONFIG_GLOBALCONFIG`), read directly (some 11.x `npm config get` print `null`). `min-release-age` in **days**. | Unset or < 3 days Warn; `min-release-age-exclude` entries Warn. |
+| `node.npm-scripts` | npm 12 blocks dependency scripts by default and defaults `allow-git=none` (from npm 12.2.3's own definitions) | npm 12: Pass unless `allow-scripts`, `allow-git=all` or `dangerously-allow-all-scripts=true` Warn. npm 11: `ignore-scripts=true` Pass, else Warn. |
+| `node.npm-tokens` | both npmrc files | literal `_authToken`/`_auth`/`_password` Fail (line and key only) |
+| `node.npm-registry` | both npmrc files | `http://` registry or `strict-ssl=false` Fail |
+| `node.pnpm-version` | | below 12 Fail |
+| `node.pnpm-settings` | `config.yaml`: `$XDG_CONFIG_HOME/pnpm/`, macOS `~/Library/Preferences/pnpm/`, `~/.config/pnpm/`. `minimumReleaseAge` in **minutes**. | < 4320 or unset, `minimumReleaseAgeExclude`, `trustPolicy` not `no-downgrade`, `dangerouslyAllowAllBuilds: true` Warn |
+| `node.yarn-version` | | below 4 Fail (Yarn 1 included) |
+| `node.yarn-settings` | Yarn 2+: `~/.yarnrc.yml` (Yarn 4.19 defaults: `enableScripts: false`, `npmMinimalAgeGate: 1d`, a bare number is minutes). Yarn 1: `~/.yarnrc`. | `enableScripts: true`, age gate < 3d, `npmPreapprovedPackages`, wildcard `approvedGitRepositories` (git deps run scripts even with scripts off) Warn. Yarn 1: no age gate Warn, no `ignore-scripts true` Warn. |
+| `node.bun-version` | | below 1 Fail |
+| `node.bun-settings` | `~/.bunfig.toml` or `$XDG_CONFIG_HOME/.bunfig.toml`, `[install]`. `minimumReleaseAge` in **seconds**. | < 259200 or unset, `minimumReleaseAgeExcludes`, `ignoreScripts` not true Warn; no `[install.security] scanner` Info. |
 
 ### Docker Security (`checks/docker.rs`, macOS)
 
@@ -185,12 +202,14 @@ src/
     mod.rs               registry
     support.rs           shared helpers (platform guards, Homebrew-or-not install source, shell startup file parser)
     os_security/{mod.rs, macos/{mod.rs, sharing.rs, privacy.rs}}
-    shell_security.rs  network.rs  brew.rs  npm.rs  docker.rs  aws.rs  tooling.rs
-    git/{mod.rs, global.rs, local.rs}
+    shell_security.rs  network.rs  brew.rs  docker.rs  aws.rs  tooling.rs
+    secret_names.rs      secret-name matcher and shell assignment parser (shared)
+    node/{mod.rs, npm.rs, pnpm.rs, yarn.rs, bun.rs}
+    git/{mod.rs, global.rs, github.rs, local.rs}
     claude_code.rs  codex.rs
 tests/
   common/mod.rs  cli.rs  banner.rs  engine.rs  report.rs  permissions.rs
-  os_security.rs  shell_security.rs  network.rs  git.rs  brew.rs  npm.rs  docker.rs  aws.rs
+  os_security.rs  shell_security.rs  network.rs  git.rs  brew.rs  node.rs  docker.rs  aws.rs
   claude_code.rs  codex.rs  tooling.rs
   fixtures/<category>/…  recorded command output, scrubbed of identifiers
 ```
@@ -213,6 +232,7 @@ tests/
 
 - Check configuration file (enable/disable, thresholds such as the Homebrew update age; no commands).
 - MCP servers across clients: unpinned `npx`/`uvx` servers, tokens written into the config, plain-http remotes.
+- gh: `expiring_credentials` setting; Node.js itself on a supported LTS.
 - Agent guardrails: `--dangerously-skip-permissions` / `--yolo` aliases in shell startup files, VS Code / Copilot auto-approve.
 - Prompt-injection surface: invisible or direction-changing Unicode in `CLAUDE.md`, `AGENTS.md`, rules files.
 - Codex and Cursor settings (Codex needs a TOML parser: dependency decision).

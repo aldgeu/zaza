@@ -1,5 +1,7 @@
-//! Git checks: shared helpers, plus one file per report section (global and local config).
+//! Git checks: shared helpers, plus the Git/GitHub section (`global`: user and system git
+//! config; `github`: the GitHub CLI) and Git Local Security (`local`: the repository in DIR).
 
+pub mod github;
 pub mod global;
 pub mod local;
 
@@ -42,16 +44,20 @@ pub(crate) struct Helper {
 
 /// Runs `git [-C dir] config --show-scope --get-regexp <helper keys>`. Exit 1 means none set.
 pub(crate) fn helpers(ctx: &Ctx, git: &str, dir: &str) -> Result<Vec<Helper>, Problem> {
+    get_regexp(ctx, git, dir, HELPER_KEY_REGEX)
+}
+
+/// Runs `git -C <dir> config --show-scope --get-regexp <regex>` (keys are matched in lower
+/// case, e.g. `core.hookspath`). Exit 1 means none set.
+pub(crate) fn get_regexp(
+    ctx: &Ctx,
+    git: &str,
+    dir: &str,
+    regex: &str,
+) -> Result<Vec<Helper>, Problem> {
     let out = ctx.run(
         git,
-        &[
-            "-C",
-            dir,
-            "config",
-            "--show-scope",
-            "--get-regexp",
-            HELPER_KEY_REGEX,
-        ],
+        &["-C", dir, "config", "--show-scope", "--get-regexp", regex],
     )?;
     match out.code {
         0 => Ok(parse_helpers(&out)),

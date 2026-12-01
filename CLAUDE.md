@@ -39,6 +39,7 @@ Usage: `zaza [DIR]` runs every check (OS, shell and user checks always; project 
 ## Working agreements
 
 - When asked for a plan, deliver the plan and stop. Do not start building until the maintainer approves it.
+- Assistants never commit or push (no `git commit`, `git push`, amend, rebase or force-push, and no PR updates that add commits). They may stage changes with `git add` and report what is staged; the maintainer decides what gets committed and when.
 
 ## Code layout
 

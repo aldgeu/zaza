@@ -297,7 +297,7 @@ fn keys_loaded_at_runtime_or_commented_out_pass() {
         "set -gx OPENAI_API_KEY (security find-generic-password -s openai -w)",
         "# export OPENAI_API_KEY=sk-EXAMPLE",
         "export OPENAI_API_KEY=",
-        "export GITHUB_TOKEN_NAME=dev",
+        "export EDITOR=vim",
     ] {
         let o = startup(".zshrc", line);
         assert_status(&o, Status::Pass);
@@ -306,4 +306,74 @@ fn keys_loaded_at_runtime_or_commented_out_pass() {
         run("shell.exported-secrets", &mac()).detail,
         "no shell startup files"
     );
+}
+
+#[test]
+fn startup_files_now_catch_tokens_and_secrets_but_leave_aws_to_its_own_check() {
+    let o = startup(
+        ".zshrc",
+        "export HOMEBREW_GITHUB_API_TOKEN=ghp_EXAMPLE\nexport DB_PASSWORD=EXAMPLE\nexport AWS_SECRET_ACCESS_KEY=EXAMPLE\n",
+    );
+    assert_status(&o, Status::Fail);
+    assert_eq!(
+        o.detail,
+        "secret written in plain text: ~/.zshrc line 1: HOMEBREW_GITHUB_API_TOKEN, ~/.zshrc line 2: DB_PASSWORD"
+    );
+}
+
+// ---- shell.env-secrets ------------------------------------------------------------------
+
+#[test]
+fn secret_looking_environment_variables_warn_by_name_only() {
+    let ctx = mac()
+        .with_env("OPENAI_API_KEY", "sk-EXAMPLE")
+        .with_env("GITHUB_TOKEN", "ghp_EXAMPLE")
+        .with_env("EDITOR", "vim")
+        .with_env("KEYTIMEOUT", "1")
+        .with_env("SSH_AUTH_SOCK", "/tmp/agent");
+    let o = run("shell.env-secrets", &ctx);
+    assert_status(&o, Status::Warn);
+    assert_eq!(
+        o.detail,
+        "secret-looking variables in your shell environment: GITHUB_TOKEN, OPENAI_API_KEY"
+    );
+    assert_status(
+        &run("shell.env-secrets", &mac().with_env("EDITOR", "vim")),
+        Status::Pass,
+    );
+}
+
+// ---- secrets matcher (shared with future repository checks) -----------------------------
+
+#[test]
+fn secret_name_matcher() {
+    use zaza::checks::secret_names::is_secret_name;
+    for name in [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "HOMEBREW_GITHUB_API_TOKEN",
+        "NPM_TOKEN",
+        "DB_PASSWORD",
+        "CLIENT_SECRET",
+        "AWS_SECRET_ACCESS_KEY",
+        "SLACK_BOT_TOKEN",
+        "openai_api_key",
+        "GHTOKEN",
+        "MYAPIKEY",
+    ] {
+        assert!(is_secret_name(name), "{name} should be a secret");
+    }
+    for name in [
+        "EDITOR",
+        "KEYTIMEOUT",
+        "MONKEY_PATH",
+        "SSH_AUTH_SOCK",
+        "AWS_ACCESS_KEY_ID",
+        "TOKENIZERS_PARALLELISM",
+        "PATH",
+    ] {
+        assert!(!is_secret_name(name), "{name} should not be a secret");
+    }
 }

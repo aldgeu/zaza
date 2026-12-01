@@ -1,7 +1,8 @@
 //! AWS Security: the shared credentials and config files of the AWS CLI and SDKs. Both can
 //! hold access keys; `config` names profiles `[profile <name>]`.
 
-use crate::checks::support::{literal_assignments, startup_files, unix_only};
+use crate::checks::secret_names::literal_assignments;
+use crate::checks::support::{startup_files, unix_only};
 use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
 use crate::engine::ctx::Ctx;
 use std::path::PathBuf;

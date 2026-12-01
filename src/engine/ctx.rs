@@ -157,6 +157,20 @@ impl Ctx {
         }
     }
 
+    /// Every environment variable with a non-empty value, sorted by name. Checks must only
+    /// report names, never values.
+    pub fn env_vars(&self) -> Vec<(String, String)> {
+        let mut vars: Vec<(String, String)> = match &self.backend {
+            Backend::System => std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
+            Backend::Fake(f) => f.env.clone().into_iter().collect(),
+        };
+        vars.retain(|(_, v)| !v.is_empty());
+        vars.sort();
+        vars
+    }
+
     // ---- commands -------------------------------------------------------------------
 
     /// Runs `program` (absolute path) with fixed `args`, no shell, `LANG=C`, default timeout.
