@@ -1,7 +1,7 @@
 //! Shell Security: login shell, sudo behaviour, SSH keys and their permissions,
 //! secrets in shell startup files.
 
-use crate::checks::support::{file_name, unix_only};
+use crate::checks::support::{file_name, literal_assignments, startup_files, unix_only};
 use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
 use crate::engine::ctx::{Ctx, Os, Sudo, unexpected};
 use std::path::Path;
@@ -295,87 +295,26 @@ fn uses_key_agent(ctx: &Ctx) -> Result<bool, Problem> {
 
 // ---- shell.exported-secrets -------------------------------------------------------------
 
-/// Startup files of zsh, bash, POSIX sh and fish, relative to the home directory.
-const STARTUP_FILES: &[&str] = &[
-    ".zshenv",
-    ".zprofile",
-    ".zshrc",
-    ".zlogin",
-    ".bash_profile",
-    ".bash_login",
-    ".bashrc",
-    ".profile",
-    ".config/fish/config.fish",
-];
-
 /// Variable names that hold a secret, matched by suffix. Extend this list for new kinds.
 const SECRET_NAME_SUFFIXES: &[&str] = &["_API_KEY"];
 
 fn exported_secrets(ctx: &Ctx) -> Result<Outcome, Problem> {
     unix_only(ctx)?;
-    let mut found = Vec::new();
-    let mut scanned = 0;
-    for rel in STARTUP_FILES {
-        let path = ctx.home().join(rel);
-        let Some(text) = ctx.read_file(&path)? else {
-            continue;
-        };
-        scanned += 1;
-        for (index, line) in text.lines().enumerate() {
-            for name in literal_secret_names(line) {
-                found.push(format!("~/{rel} line {}: {name}", index + 1));
-            }
-        }
-    }
+    let files = startup_files(ctx)?;
+    let found = literal_assignments(&files, |name| {
+        SECRET_NAME_SUFFIXES.iter().any(|s| name.ends_with(s))
+    });
     Ok(if !found.is_empty() {
         Outcome::fail(format!(
             "secret written in plain text: {}",
             found.join(", ")
         ))
-    } else if scanned == 0 {
+    } else if files.is_empty() {
         Outcome::pass("no shell startup files")
     } else {
         Outcome::pass(format!(
-            "no API keys written in {scanned} shell startup file(s)"
+            "no API keys written in {} shell startup file(s)",
+            files.len()
         ))
     })
-}
-
-/// Names of secret variables that `line` sets to a literal value. Values filled in at
-/// runtime (`$(...)`, `${...}`, `$VAR`, backticks, fish `(...)`) are fine.
-fn literal_secret_names(line: &str) -> Vec<&str> {
-    let line = line.trim();
-    if line.starts_with('#') {
-        return Vec::new();
-    }
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let mut pairs: Vec<(&str, &str)> = Vec::new();
-    match words.as_slice() {
-        // fish: set [-gx …] NAME VALUE
-        ["set", rest @ ..] => {
-            let mut rest = rest.iter().skip_while(|w| w.starts_with('-'));
-            if let (Some(name), Some(value)) = (rest.next(), rest.next()) {
-                pairs.push((*name, *value));
-            }
-        }
-        ["launchctl", "setenv", name, value, ..] => pairs.push((*name, *value)),
-        // sh, bash, zsh: [export|typeset -x|declare -x …] NAME=VALUE …
-        _ => pairs.extend(words.iter().filter_map(|w| w.split_once('='))),
-    }
-    pairs
-        .into_iter()
-        .filter(|(name, value)| is_secret_name(name) && is_literal(value))
-        .map(|(name, _)| name)
-        .collect()
-}
-
-fn is_secret_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && SECRET_NAME_SUFFIXES.iter().any(|s| name.ends_with(s))
-}
-
-fn is_literal(value: &str) -> bool {
-    let value = value.trim_start_matches(['"', '\'']);
-    !value.is_empty() && !value.starts_with(['$', '`', '(']) && !matches!(value, "\"" | "'" | ";")
 }

@@ -11,6 +11,7 @@ pub mod npm;
 pub mod os_security;
 pub mod shell_security;
 pub mod support;
+pub mod tooling;
 
 use crate::engine::check::Check;
 use crate::engine::ctx::Os;
@@ -29,6 +30,7 @@ fn after_os() -> impl Iterator<Item = &'static Check> {
         aws::CHECKS,
         claude_code::CHECKS,
         codex::CHECKS,
+        tooling::CHECKS,
     ]
     .into_iter()
     .flatten()

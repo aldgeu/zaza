@@ -48,6 +48,7 @@ pub enum Category {
     AwsSecurity,
     ClaudeCodeSecurity,
     CodexSecurity,
+    SecurityTooling,
 }
 
 impl fmt::Display for Category {
@@ -64,6 +65,7 @@ impl fmt::Display for Category {
             Category::AwsSecurity => "AWS Security",
             Category::ClaudeCodeSecurity => "Anthropic Claude Code Security",
             Category::CodexSecurity => "OpenAI Codex Security",
+            Category::SecurityTooling => "Security Tooling",
         })
     }
 }

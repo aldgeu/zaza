@@ -7,8 +7,6 @@ use common::*;
 use zaza::engine::check::Status;
 
 const USER_SETTINGS: &str = "/home/test/.claude/settings.json";
-const PROJECT_SETTINGS: &str = "/home/test/project/.claude/settings.json";
-const PROJECT_LOCAL: &str = "/home/test/project/.claude/settings.local.json";
 
 #[test]
 fn risky_user_settings_fail_with_every_finding_named() {
@@ -30,27 +28,12 @@ fn safe_settings_pass() {
 #[test]
 fn missing_settings_is_info() {
     assert_status(&run("claude-code.user-settings", &mac()), Status::Info);
-    assert_status(&run("claude-code.project-settings", &mac()), Status::Info);
 }
 
 #[test]
 fn invalid_json_is_error() {
     let ctx = mac().with_file(USER_SETTINGS, "{ not json");
     assert_status(&run("claude-code.user-settings", &ctx), Status::Error);
-}
-
-#[test]
-fn project_check_reads_shared_and_local_settings() {
-    let ctx = mac()
-        .with_file(PROJECT_SETTINGS, &fixture("claude_code/safe.json"))
-        .with_file(PROJECT_LOCAL, r#"{ "enableAllProjectMcpServers": true }"#);
-    let o = run("claude-code.project-settings", &ctx);
-    assert_status(&o, Status::Warn);
-    assert!(
-        o.detail.contains(".claude/settings.local.json"),
-        "{}",
-        o.detail
-    );
 }
 
 // ---- claude-code.install ----------------------------------------------------------------
@@ -103,4 +86,9 @@ fn claude_native_installer_warns_and_hides_the_home_path() {
 #[test]
 fn claude_not_installed_is_info() {
     assert_status(&run("claude-code.install", &mac()), Status::Info);
+}
+
+#[test]
+fn project_settings_are_not_checked() {
+    assert!(zaza::checks::find("claude-code.project-settings").is_none());
 }

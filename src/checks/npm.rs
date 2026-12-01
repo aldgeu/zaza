@@ -27,7 +27,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "By default every `npm install` runs the install scripts of every package and \
                     dependency, which is how most npm malware runs. AI agents install packages, \
                     sometimes with made-up names that attackers register (slopsquatting).",
-        fix: "Run `npm config set ignore-scripts true`, and allow scripts per project only for \
+        fix: "Run `npm config set ignore-scripts true --location=user` (writes ~/.npmrc), and allow scripts per project only for \
               packages that need them.",
         gates: &[Status::Warn],
         sudo_commands: &[],

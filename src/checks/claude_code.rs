@@ -1,5 +1,4 @@
-//! Anthropic Claude Code Security: how Claude Code is installed, and its settings per user
-//! and per project.
+//! Anthropic Claude Code Security: how Claude Code is installed, and the user's settings.
 
 use crate::checks::support::install_source;
 use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
@@ -34,18 +33,6 @@ pub static CHECKS: &[Check] = &[
         sudo_commands: &[],
         run: claude_code_user,
     },
-    Check {
-        id: "claude-code.project-settings",
-        category: Category::ClaudeCodeSecurity,
-        name: "Claude Code project settings",
-        rationale: "A repository's .claude/settings.json applies to everyone who opens it; a cloned \
-                    repo can use it to widen what the agent may do.",
-        fix: "Review the project's .claude/settings.json and .claude/settings.local.json and \
-              remove the reported settings.",
-        gates: &[Status::Fail, Status::Warn],
-        sudo_commands: &[],
-        run: claude_code_project,
-    },
 ];
 
 /// Allow rules that hand the agent an unrestricted shell or network access.
@@ -75,20 +62,6 @@ fn install(ctx: &Ctx) -> Result<Outcome, Problem> {
 fn claude_code_user(ctx: &Ctx) -> Result<Outcome, Problem> {
     let path = ctx.home().join(".claude/settings.json");
     claude_code(ctx, &[(path, "~/.claude/settings.json")])
-}
-
-fn claude_code_project(ctx: &Ctx) -> Result<Outcome, Problem> {
-    let dir = ctx.dir().join(".claude");
-    claude_code(
-        ctx,
-        &[
-            (dir.join("settings.json"), ".claude/settings.json"),
-            (
-                dir.join("settings.local.json"),
-                ".claude/settings.local.json",
-            ),
-        ],
-    )
 }
 
 fn claude_code(ctx: &Ctx, files: &[(PathBuf, &str)]) -> Result<Outcome, Problem> {

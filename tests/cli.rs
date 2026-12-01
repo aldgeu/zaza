@@ -147,6 +147,7 @@ fn every_check_id_prefix_matches_its_section() {
             Category::AwsSecurity => "aws.",
             Category::ClaudeCodeSecurity => "claude-code.",
             Category::CodexSecurity => "codex.",
+            Category::SecurityTooling => "tooling.",
         };
         assert!(
             c.id.starts_with(prefix),

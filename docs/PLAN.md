@@ -127,12 +127,13 @@ Skip when there is neither a docker CLI nor `~/.docker/daemon.json` (Docker Desk
 
 ### AWS Security (`checks/aws.rs`)
 
-Skip without `~/.aws` (or `AWS_SHARED_CREDENTIALS_FILE`).
+Reads `~/.aws/credentials` and `~/.aws/config` (or `AWS_SHARED_CREDENTIALS_FILE` / `AWS_CONFIG_FILE`). In `config`, only `[default]` and `[profile <name>]` sections count; `sso-session` and other sections are skipped.
 
 | Id | Result |
 |---|---|
-| `aws.static-keys` | `aws_access_key_id` starting with `AKIA` (long-lived) Warn with profile names only; `ASIA` (temporary) is fine. |
-| `aws.credentials-permissions` | credentials file not 600 Fail. |
+| `aws.static-keys` | `aws_access_key_id` starting with `AKIA` (long-lived) in either file Warn, with file and profile names only; `ASIA` (temporary) is fine. Skip without any AWS configuration. |
+| `aws.credentials-permissions` | credentials file not 600 Fail; config file not 600 Fail only when it holds keys (a config without keys is often 644). |
+| `aws.env-keys` | literal `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `AWS_SESSION_TOKEN` in any shell startup file (same parser as `shell.exported-secrets`) Fail; an `AKIA…` key in the environment zaza was started from Warn. Runs without `~/.aws` too. |
 
 ### Anthropic Claude Code Security (`checks/claude_code.rs`)
 
@@ -140,13 +141,20 @@ Skip without `~/.aws` (or `AWS_SHARED_CREDENTIALS_FILE`).
 |---|---|---|
 | `claude-code.install` | `claude` on `PATH`, `~/.local/bin`, `~/.claude/local`, `~/.npm-global/bin`, `/opt/homebrew/bin`, `/usr/local/bin`; symlinks resolved; never executed | Real path in a Homebrew `Cellar/` or `Caskroom/` Pass; npm (`/node_modules/`, also when linked into `/opt/homebrew/bin`) or anything else Warn; not installed Info. |
 | `claude-code.user-settings` | `~/.claude/settings.json` | bypassPermissions or broad allow rules (`Bash(*)`, `Bash(curl:*)`, ...) Fail; suppressed bypass warning, `enableAllProjectMcpServers`, sandbox off Warn |
-| `claude-code.project-settings` | `DIR/.claude/settings.json` and `settings.local.json` | same rules |
+
+Project settings (`DIR/.claude/settings*.json`) are not checked: zaza checks the machine and user, not repositories (the one exception is Git Local Security).
 
 ### OpenAI Codex Security (`checks/codex.rs`)
 
 | Id | Result |
 |---|---|
 | `codex.install` | same rule as `claude-code.install`. Codex settings (`~/.codex/config.toml`) are not checked yet: no TOML parser without a new dependency. |
+
+### Security Tooling (`checks/tooling.rs`)
+
+| Id | Source | Result |
+|---|---|---|
+| `tooling.safe-chain` | Aikido Safe Chain: `~/.safe-chain/bin/safe-chain` or `safe-chain` on `PATH`; a shell startup file sourcing `~/.safe-chain/scripts/init-*` (what `safe-chain setup` adds) | Installed and loaded Pass; installed but not loaded Warn; not installed Warn. |
 
 ## External tools and `--install`
 
@@ -175,15 +183,15 @@ src/
     report.rs            text and JSON output
   checks/                one file or folder per report section, in report order
     mod.rs               registry
-    support.rs           shared helpers (platform guards, Homebrew-or-not install source)
+    support.rs           shared helpers (platform guards, Homebrew-or-not install source, shell startup file parser)
     os_security/{mod.rs, macos/{mod.rs, sharing.rs, privacy.rs}}
-    shell_security.rs  network.rs  brew.rs  npm.rs  docker.rs  aws.rs
+    shell_security.rs  network.rs  brew.rs  npm.rs  docker.rs  aws.rs  tooling.rs
     git/{mod.rs, global.rs, local.rs}
     claude_code.rs  codex.rs
 tests/
   common/mod.rs  cli.rs  banner.rs  engine.rs  report.rs  permissions.rs
   os_security.rs  shell_security.rs  network.rs  git.rs  brew.rs  npm.rs  docker.rs  aws.rs
-  claude_code.rs  codex.rs
+  claude_code.rs  codex.rs  tooling.rs
   fixtures/<category>/…  recorded command output, scrubbed of identifiers
 ```
 
@@ -212,4 +220,5 @@ tests/
 - `net.listening-ports`: optionally run lsof in the sudo call for a complete list when netstat gives no output; check whether a signed release binary avoids the netstat gotcha.
 - More secret name suffixes for `shell.exported-secrets` (`_TOKEN`, `_SECRET`, `AWS_SECRET_ACCESS_KEY`).
 - Docker credentials in `~/.docker/config.json`; git `safe.directory=*` and writable `core.hooksPath`.
+- `DIR` is only used by Git Local Security now; decide whether project checks stay.
 - Linux support, then Windows.
