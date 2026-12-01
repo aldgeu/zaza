@@ -12,7 +12,8 @@ Distilled from the clap 4.6 docs (derive tutorial, derive reference, cookbook, F
 - clap is pinned with `default-features = false` and only `std`, `derive`, `help`, `usage`, `error-context`. That means **no** `color` (styled help), `suggestions` ("did you mean"), `env` (`#[arg(env)]`), `wrap_help`, `cargo`, `unicode`, `string`. Using any of these is a dependency change: ask the maintainer first (see CLAUDE.md, Dependencies). Never enable `unstable-*` features.
 - Do not add helper crates (`clap_complete`, `clap_mangen`, `clap-verbosity-flag`, `trycmd`, `snapbox`, `assert_cmd`, ...) without approval.
 - Use the **derive API** only (the clap FAQ's default recommendation: easier to read, keeps declaration and use in sync). Use the builder API only for something derive cannot express, and say why in a comment.
-- All CLI definitions live under the CLI directory (see CLAUDE.md, Code layout): one file per subcommand's args. `main.rs` stays thin: parse, dispatch, map the result to an exit code.
+- All CLI definitions live in `src/cli.rs` (see CLAUDE.md, Code layout); split into `src/cli/` only if it outgrows one file. `main.rs` stays thin: parse, then `zaza::run`.
+- zaza's shape: one positional `[DIR]` plus **action flags** (`--install`, `--list-checks`, `--explain <ID>`, ...) in an `ArgGroup` named `action` with `multiple(false)`, and `DIR` `conflicts_with = "action"`. Actions are flags rather than subcommands so they never clash with a directory name. Keep new actions in that group. The subcommand guidance below applies only if that design changes.
 
 ## Structure
 

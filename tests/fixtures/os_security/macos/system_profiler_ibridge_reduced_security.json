@@ -1,0 +1,18 @@
+{
+  "SPiBridgeDataType" : [
+    {
+      "ibridge_boot_uuid" : "00000000-0000-0000-0000-000000000000",
+      "ibridge_build" : "mBoot-0000.0.0",
+      "ibridge_extra_boot_policies" : " ",
+      "ibridge_model_identifier_top" : "MacBookPro00,0",
+      "ibridge_sb_boot_args" : "Enabled",
+      "ibridge_sb_ctrr" : "Enabled",
+      "ibridge_sb_device_mdm" : "No",
+      "ibridge_sb_manual_mdm" : "No",
+      "ibridge_sb_other_kext" : "No",
+      "ibridge_sb_sip" : "Enabled",
+      "ibridge_sb_ssv" : "Enabled",
+      "ibridge_secure_boot" : "Reduced Security"
+    }
+  ]
+}

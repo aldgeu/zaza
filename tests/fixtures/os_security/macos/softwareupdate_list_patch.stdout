@@ -1,0 +1,8 @@
+Software Update Tool
+
+Finding available software
+Software Update found the following new or updated software:
+* Label: macOS {MAJOR}.2.2-26B140
+	Title: macOS {MAJOR}.2.2, Version: {MAJOR}.2.2, Size: 912340KiB, Recommended: YES, Action: restart,
+* Label: Command Line Tools for Xcode-{MAJOR}.1
+	Title: Command Line Tools for Xcode, Version: {MAJOR}.1, Size: 750000KiB, Recommended: YES,

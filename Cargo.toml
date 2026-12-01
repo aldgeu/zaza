@@ -1,0 +1,22 @@
+[package]
+name = "zaza"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Checks your dev machine for insecure settings in the Age of AI"
+license = "MIT"
+repository = "https://github.com/aldgeu/zaza"
+readme = "README.md"
+keywords = ["security", "audit", "ai", "claude", "mcp"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+anstyle = "=1.0.14"
+clap = { version = "=4.6.8", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

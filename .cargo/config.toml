@@ -1,0 +1,9 @@
+# Latest macOS major version known to this zaza release. Bump it with every
+# release; an environment variable of the same name overrides it at build time.
+[env]
+ZAZA_LATEST_MACOS_MAJOR = "27"
+
+# Local shortcuts (the `npm run` equivalent). Chained tasks live in the Makefile.
+[alias]
+scan = "run --quiet --"
+lint = "clippy --locked --all-targets -- -D warnings"
