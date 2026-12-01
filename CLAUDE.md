@@ -8,21 +8,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Architecture
 
-Rust CLI, distributed through Homebrew. `Cargo.lock` is deliberately tracked. Subcommands: `scan`, `list-checks`, `explain <id>`.
+Rust CLI for macOS first, distributed through Homebrew. `Cargo.lock` is deliberately tracked. The agreed plan and check catalogue: [docs/PLAN.md](docs/PLAN.md).
 
-- `main.rs` parses the CLI (`cli.rs`) and dispatches. Exit codes: 0 clean, 1 findings at or above `--fail-on`, 2 usage/runtime error.
-- Each check implements the `Check` trait (`check.rs`: stable `id` like `claude-code.settings`, `title`, `explain`, `run`) and is registered in `checks::all()` (`checks/mod.rs`). A failing check is reported on stderr and does not abort the scan.
-- Checks read the machine **only** through `Ctx` (`context.rs`: `home_path`, `read_optional`, `read_json`), never `std::fs` or env vars directly. That is what lets tests point `--home` at a fixture directory.
-- Checks return `Finding`s (`finding.rs`) with a `Severity`; `report/` renders them as text or JSON. `Finding.evidence` must never contain a secret value; describe it instead (e.g. "token present").
-- Adding a check: new module under `checks/`, register it in `checks::all()`, add `tests/fixtures/<case>/` home directories, and cover it in `tests/`.
+Usage: `zaza [DIR]` runs every check (OS, shell and user checks always; project checks in `DIR`, default `.`). Action flags: `--install`/`--init`, `--list-permissions`, `--list-checks`, `--explain <ID>`. Options: `--json <FILE>`, `--fail-on fail|warn`, `--color`, `--no-sudo`, `-v`. Exit codes: 0 nothing at or above `--fail-on`, 1 results at or above it, 2 usage/runtime error.
+
+- `main.rs` parses (`cli.rs`, clap) and calls `lib.rs::run`, which dispatches actions and runs the scan: checks without sudo in parallel, then one sudo prompt (`sudo.rs`), then the sudo checks, then `sudo -k`.
+- A check is a plain `Check` struct (`check.rs`: `id`, `category`, `name`, `rationale`, `fix`, `needs_sudo`, `run`) listed in its category file under `checks/`. `run` executes commands, parses their output and returns an `Outcome` (Fail / Warn / Pass / Info) or a `Problem`: `Skip` (tool missing, no permission, needs sudo) or `Error` (unexpected output; shown as `?` and logged as `WARN` on stderr; counts like Warn for `--fail-on`).
+- Checks touch the machine **only** through `Ctx` (`ctx.rs`): `run` (absolute path, no shell, `LANG=C`, timeout), `run_sudo`, `defaults_read`, `read_file`, `mode`, `list_files`, `env`. Never `std::process` or `std::fs` in a check. `Ctx::fake()` replaces the machine in tests, so macOS checks are tested on Linux CI.
+- Unknown output is an Error, never a Pass: match exact known phrases, prefer JSON or `defaults read` over scraping text.
+- `tools.rs` lists every external tool with how to get it (skip hints and `--install`; zaza installs nothing). `report.rs` renders text (anstyle colours) and the JSON file (mode 600). `permissions.rs` reads the TCC databases read-only.
+- Outcome details and evidence never contain secret values or user names; name the setting instead.
+- OS Security is a folder with one file per OS family (`checks/os_security/macos.rs`); the OS is chosen at runtime. The latest macOS major is `ZAZA_LATEST_MACOS_MAJOR` in `.cargo/config.toml`: bump it each release.
+- Adding a check: add a `Check` to its category's `CHECKS` (new category: new file plus a line in `checks/mod.rs`), add any new tool to `tools.rs`, and test it in `tests/<category>.rs` with `Ctx::fake()` and recorded output in `tests/fixtures/<category>/`. Recorded output from a real Mac must be scrubbed of identifiers (UUIDs, serials, model, user names) before committing.
 
 ## Commands
 
 - Build: `cargo build --locked`
 - Test: `cargo test --locked` (Rust's built-in test runner; no third-party test framework)
-- Single test: `cargo test --locked --test cli <test_name>`
+- Single test: `cargo test --locked --test <file> <test_name>` (e.g. `--test os_security firewall_states`)
 - Lint: `cargo clippy --locked --all-targets -- -D warnings` and `cargo fmt --check` (CI enforces both)
-- Run against a fixture: `cargo run -- scan --home tests/fixtures/risky`
+- All of the above: `make check`. Run locally: `cargo scan [DIR]` (alias) or `make run ARGS="~/Projects -v"`; install to `~/.cargo/bin`: `make install`.
+- Running zaza for real inside the Claude Code sandbox mostly yields errors/skips: the sandbox blocks system queries (`fdesetup`, `dscl`, `csrutil`, ...). Never run it with sudo from an assistant session.
 - Inside the Claude Code sandbox, `~/.cargo` is not writable: prefix cargo commands with `CARGO_HOME="$TMPDIR/cargo-home"`.
 
 ## Guides
@@ -36,8 +42,8 @@ Rust CLI, distributed through Homebrew. `Cargo.lock` is deliberately tracked. Su
 ## Code layout
 
 - Readable by a human, designed for an AI to work with: small files with one clear responsibility, names that say what they are, and a predictable place for everything.
-- The directory structure mirrors the code hierarchy, even where that is less idiomatic Rust. A leaf module is a single `foo.rs`; once a concept has (or is expected to grow) submodules it becomes `foo/mod.rs`, never `foo.rs` + `foo/`. Nest directories as deeply as the concept hierarchy goes.
-- All tests live in the single top-level `tests/` folder (no `#[cfg(test)]` modules in `src/`). Fixtures live under `tests/fixtures/`.
+- Keep it flat: shared helpers each in their own file at the top of `src/`, one file per check category in `src/checks/`. A category becomes a folder (`checks/<category>/mod.rs` plus files) only when it needs more than one file (about 600 lines, or per-OS files like OS Security); never `foo.rs` + `foo/`.
+- All tests live in the single top-level `tests/` folder, one file per area (`tests/<category>.rs`, `cli.rs`, `engine.rs`, `report.rs`), sharing `tests/common/mod.rs`; no `#[cfg(test)]` modules in `src/`. Fixtures live under `tests/fixtures/<category>/`. `tests/cli.rs` never runs a real scan.
 
 ## Dependencies
 
@@ -59,7 +65,3 @@ This repo is public. Everything committed, including commit messages, PR text, a
 ## Repository security
 
 Secret scanning, workflow hardening, blob checks, rulesets and CODEOWNERS: @.claude/memory/repository-security.md
-
-## TODO
-
-- Verify commit signatures in CI against a committed `allowed_signers` file (`git verify-commit` with `gpg.ssh.allowedSignersFile`). GitHub's "Verified" badge only proves some registered key signed; this would prove it was a maintainer key. Put the file under CODEOWNERS and add the job to the `protect-main` required status checks.

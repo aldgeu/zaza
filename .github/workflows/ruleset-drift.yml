@@ -1,0 +1,33 @@
+name: ruleset-drift
+
+# The rulesets are applied by hand, so their live state can drift from
+# .github/rulesets/*.json. This job only reads them. It is not a required check:
+# a PR that changes a ruleset file is expected to drift until the admin re-imports.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *" # daily: settings can change without a commit
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ruleset-drift:
+    name: ruleset-drift
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare committed rulesets with the live ones
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/check-ruleset-drift.sh

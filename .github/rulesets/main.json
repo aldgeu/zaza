@@ -10,7 +10,6 @@
     { "type": "deletion" },
     { "type": "non_fast_forward" },
     { "type": "required_linear_history" },
-    { "type": "required_signatures" },
     {
       "type": "pull_request",
       "parameters": {
@@ -29,6 +28,7 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           { "context": "test" },
+          { "context": "deny" },
           { "context": "gitleaks" },
           { "context": "actionlint" },
           { "context": "zizmor" },

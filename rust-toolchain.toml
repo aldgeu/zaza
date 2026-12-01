@@ -1,0 +1,6 @@
+# Same Rust line as Ubuntu 26.04 LTS (and Cargo.toml rust-version), latest patch release.
+# Move to the next LTS line together with rust-version.
+[toolchain]
+channel = "1.93.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

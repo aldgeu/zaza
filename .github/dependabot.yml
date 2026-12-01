@@ -1,0 +1,19 @@
+# Version and security updates. Cooldown matches the pinning policy: only releases
+# that have been out for at least two weeks (.claude/memory/dependencies.md).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
