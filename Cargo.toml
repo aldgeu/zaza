@@ -2,7 +2,9 @@
 name = "zaza"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+# Minimum supported Rust: what Ubuntu 26.04 LTS ships. rust-toolchain.toml pins the same
+# line, so every CI job builds and tests with it.
+rust-version = "1.93"
 description = "Checks your dev machine for insecure settings in the Age of AI"
 license = "MIT"
 repository = "https://github.com/aldgeu/zaza"
@@ -16,7 +18,21 @@ clap = { version = "=4.6.8", default-features = false, features = ["std", "deriv
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+dbg_macro = "deny"
+print_stdout = "warn"
+
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
+# Fail loudly on integer overflow instead of wrapping silently on odd input.
+overflow-checks = true
+# No `panic = "abort"`: a panicking check must not take the whole scan down.

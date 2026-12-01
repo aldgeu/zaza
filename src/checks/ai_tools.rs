@@ -1,6 +1,6 @@
 //! AI Tools: settings of AI coding assistants, per user and per project.
 
-use crate::check::{Category, Check, Outcome, Problem, worst};
+use crate::check::{Category, Check, Outcome, Problem, Status, worst};
 use crate::ctx::Ctx;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ pub static CHECKS: &[Check] = &[
                     broad allow rules let the agent run any command without asking.",
         fix: "Remove `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt` and \
               `enableAllProjectMcpServers`; replace broad allow rules like `Bash(*)` with narrow ones.",
+        gates: &[Status::Fail, Status::Warn],
         needs_sudo: false,
         run: claude_code_user,
     },
@@ -25,6 +26,7 @@ pub static CHECKS: &[Check] = &[
                     repo can use it to widen what the agent may do.",
         fix: "Review the project's .claude/settings.json and .claude/settings.local.json and \
               remove the reported settings.",
+        gates: &[Status::Fail, Status::Warn],
         needs_sudo: false,
         run: claude_code_project,
     },
@@ -105,7 +107,10 @@ fn evaluate(s: &Value, label: &str) -> Vec<Outcome> {
             "{label}: MCP servers from any repo start without approval"
         )));
     }
-    if s["sandbox"]["enabled"].as_bool() == Some(false) {
+    if s.pointer("/sandbox/enabled")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
+    {
         out.push(Outcome::warn(format!("{label}: sandbox is turned off")));
     }
     for rule in perms["allow"]

@@ -57,8 +57,35 @@ fn list_checks_shows_every_check() {
     assert_eq!(o.status.code(), Some(0));
     let out = stdout(&o);
     for check in zaza::checks::all() {
-        assert!(out.contains(check.id), "missing {}", check.id);
+        let line = out
+            .lines()
+            .find(|l| l.contains(check.id))
+            .unwrap_or_else(|| panic!("missing {}", check.id));
+        assert!(line.contains(check.name), "{}: no name", check.id);
+        let gate = match check.gates {
+            [] => "info".to_string(),
+            gates => gates
+                .iter()
+                .map(|s| s.label())
+                .collect::<Vec<_>>()
+                .join("/"),
+        };
+        assert!(line.contains(&gate), "{}: expected gate {gate}", check.id);
+        assert!(
+            out.contains(check.rationale),
+            "{}: no description",
+            check.id
+        );
     }
+    assert!(!out.contains('\x1b'), "NO_COLOR output must be plain");
+}
+
+#[test]
+fn list_checks_colours_name_bold_and_gate_by_status() {
+    let o = zaza(&["--list-checks", "--color", "always"]);
+    let out = stdout(&o);
+    assert!(out.contains("\x1b[1mmacOS version"));
+    assert!(out.contains("\x1b[1m\x1b[31mfail\x1b[0m/\x1b[1m\x1b[33mwarn\x1b[0m"));
 }
 
 #[test]
@@ -103,4 +130,23 @@ fn every_check_id_is_unique_and_namespaced() {
         ids.iter()
             .all(|id| id.starts_with("os.") || id.starts_with("shell.") || id.starts_with("ai."))
     );
+}
+
+#[test]
+fn help_has_no_banner_or_escape_codes_without_colour() {
+    let o = zaza(&["--help"]);
+    assert_eq!(o.status.code(), Some(0));
+    let out = stdout(&o);
+    assert!(!out.contains('\x1b'));
+    assert!(!out.contains("░██"));
+}
+
+#[test]
+fn help_banner_follows_the_color_flag() {
+    let o = zaza(&["--color", "always", "--help"]);
+    assert_eq!(o.status.code(), Some(0));
+    // The coloured banner styles each character, so look for its 24-bit colour codes.
+    assert!(stdout(&o).contains("\x1b[38;2;"));
+    let o = zaza(&["--help", "--color=never"]);
+    assert!(!stdout(&o).contains('\x1b'));
 }

@@ -1,5 +1,6 @@
 //! zaza: checks a developer's machine for insecure settings in the Age of AI.
 
+pub mod banner;
 pub mod check;
 pub mod checks;
 pub mod cli;
@@ -20,11 +21,10 @@ use std::process::ExitCode;
 /// `--fail-on`, 2 usage or runtime error.
 pub fn run(cli: Cli) -> ExitCode {
     if cli.list_checks {
-        let lines: String = checks::all()
-            .iter()
-            .map(|c| format!("{:<26} {:<16} {}\n", c.id, c.category.to_string(), c.name))
-            .collect();
-        emit(&lines);
+        emit(&report::check_list(
+            &checks::all(),
+            report::use_color(cli.color),
+        ));
         return ExitCode::SUCCESS;
     }
     if let Some(id) = &cli.explain {
@@ -161,6 +161,14 @@ pub fn evaluate(check: &Check, ctx: &Ctx) -> Outcome {
             Outcome::new(Status::Error, message)
         }
     };
+    // Keeps `--list-checks` honest: the tests run every check through here.
+    debug_assert!(
+        !matches!(outcome.status, Status::Fail | Status::Warn)
+            || check.gates.contains(&outcome.status),
+        "{} reported {:?}, which its `gates` do not list",
+        check.id,
+        outcome.status
+    );
     if outcome.status == Status::Error {
         eprintln!(
             "WARN {}: {}{}",

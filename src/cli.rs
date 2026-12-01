@@ -25,7 +25,7 @@ pub struct Cli {
     #[arg(long, group = "action")]
     pub list_permissions: bool,
 
-    /// List all checks
+    /// List all checks and whether they fail or warn, without running them
     #[arg(long, group = "action")]
     pub list_checks: bool,
 

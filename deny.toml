@@ -1,0 +1,30 @@
+# cargo-deny: supply-chain checks on Cargo.lock. Run `make deny` (CI job `deny`).
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Check the dependency graph with every feature on. No `targets` list, so every
+# platform's dependencies are checked, not just macOS.
+all-features = true
+
+[advisories]
+# RustSec advisory database: known vulnerabilities, unmaintained and yanked crates.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses compatible with zaza's MIT license. Add one only after review.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = false
+
+[sources]
+# Crates only from crates.io; no git dependencies or other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

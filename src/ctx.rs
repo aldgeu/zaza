@@ -310,6 +310,10 @@ impl Ctx {
 
     // ---- fake builder (tests) -------------------------------------------------------
 
+    #[expect(
+        clippy::panic,
+        reason = "calling a test builder on the real machine is a bug in the test"
+    )]
     fn fake_mut(&mut self) -> &mut Fake {
         match &mut self.backend {
             Backend::Fake(f) => f,
@@ -445,8 +449,11 @@ fn run_system(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOutp
         .map_err(|e| Problem::error(format!("cannot run {name}: {e}")))?;
 
     // Read both pipes on threads so a chatty command cannot block on a full pipe.
-    let mut stdout = child.stdout.take().expect("piped");
-    let mut stderr = child.stderr.take().expect("piped");
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Problem::error(format!("cannot read the output of {name}")));
+    };
     let out_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = stdout.read_to_end(&mut buf);

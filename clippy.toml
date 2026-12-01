@@ -1,0 +1,7 @@
+# Tests fail by panicking; the panic-related lints in Cargo.toml [lints] are for src/ only.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = false

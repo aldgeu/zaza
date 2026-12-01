@@ -1,6 +1,6 @@
 //! Shell Security: login shell, Homebrew, sudo behaviour, SSH directory permissions.
 
-use crate::check::{Category, Check, Outcome, Problem, worst};
+use crate::check::{Category, Check, Outcome, Problem, Status, worst};
 use crate::ctx::{Ctx, Os, Sudo, unexpected};
 use std::path::Path;
 
@@ -15,6 +15,7 @@ pub static CHECKS: &[Check] = &[
         name: "Login shell",
         rationale: "Which shell starts your terminal sessions, and so which startup files apply.",
         fix: "Nothing to fix.",
+        gates: &[],
         needs_sudo: false,
         run: login_shell,
     },
@@ -24,6 +25,7 @@ pub static CHECKS: &[Check] = &[
         name: "Homebrew",
         rationale: "Whether Homebrew is installed, and where.",
         fix: "Nothing to fix.",
+        gates: &[],
         needs_sudo: false,
         run: homebrew,
     },
@@ -34,6 +36,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "While sudo works without a password, any process you run, including an AI \
                     agent or a malicious install script, can become root silently.",
         fix: "Run `sudo -k` to end the session; set the sudo timeout to 0 and remove NOPASSWD rules.",
+        gates: &[Status::Warn],
         needs_sudo: false,
         run: sudo_session,
     },
@@ -44,6 +47,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "With a timeout above 0, sudo keeps you authenticated for minutes after each \
                     use; anything running in your terminal during that window can use it.",
         fix: "Run `sudo visudo -f /etc/sudoers.d/timeout` and add `Defaults timestamp_timeout=0`.",
+        gates: &[Status::Fail, Status::Warn],
         needs_sudo: true,
         run: sudo_timeout,
     },
@@ -54,6 +58,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "Private keys readable by other users can be stolen; ssh refuses keys and \
                     config that others can write.",
         fix: "Run `chmod 700 ~/.ssh` and `chmod 600` on each private key.",
+        gates: &[Status::Fail],
         needs_sudo: false,
         run: ssh_permissions,
     },

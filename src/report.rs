@@ -113,6 +113,63 @@ pub fn text(results: &[CheckResult], verbose: bool, color: bool) -> String {
     out
 }
 
+/// `--list-checks`: every check by category with its name, the statuses it can report
+/// (its gate for `--fail-on`), its ID and what it looks at. Runs nothing.
+pub fn check_list(checks: &[&Check], color: bool) -> String {
+    let dim = Style::new().fg_color(Some(AnsiColor::BrightBlack.into()));
+    let name_width = checks
+        .iter()
+        .map(|c| c.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut out = String::new();
+    let mut category = None;
+    for c in checks {
+        if category != Some(c.category) {
+            category = Some(c.category);
+            out.push_str(&format!(
+                "\n{}\n",
+                paint(&c.category.to_string(), Style::new().bold(), color)
+            ));
+        }
+        // Pad before painting: escape codes would throw the column widths off.
+        let name = format!("{:<name_width$}", c.name);
+        let gates = if c.gates.is_empty() {
+            paint(&format!("{:<9}", "info"), style(Status::Info), color)
+        } else {
+            let labels: Vec<String> = c
+                .gates
+                .iter()
+                .map(|s| paint(s.label(), style(*s), color))
+                .collect();
+            // "fail/warn" is 9 characters; pad shorter lists to line up the IDs.
+            let width: usize = c.gates.iter().map(|s| s.label().len() + 1).sum::<usize>() - 1;
+            format!(
+                "{}{}",
+                labels.join("/"),
+                " ".repeat(9usize.saturating_sub(width))
+            )
+        };
+        out.push_str(&format!(
+            "  {}  {}  {}\n      {}\n",
+            paint(&name, Style::new().bold(), color),
+            gates,
+            paint(c.id, dim, color),
+            c.rationale
+        ));
+    }
+    out.push_str(&format!(
+        "\n{}\n",
+        paint(
+            "fail/warn: what a check reports when it finds a problem. \
+             `--fail-on` sets which of them make zaza exit with 1.",
+            dim,
+            color
+        )
+    ));
+    out
+}
+
 pub fn json(results: &[CheckResult]) -> serde_json::Value {
     let items: Vec<serde_json::Value> = results
         .iter()

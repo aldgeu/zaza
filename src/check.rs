@@ -13,6 +13,9 @@ pub struct Check {
     pub rationale: &'static str,
     /// How to fix a failing result (shown under fail/warn and by `--explain`).
     pub fix: &'static str,
+    /// Problem statuses this check can report (`Fail`, `Warn` or both); empty when it only
+    /// informs. Shown by `--list-checks`; `evaluate` asserts in debug builds that it is complete.
+    pub gates: &'static [Status],
     /// The check needs root; zaza runs it only after the sudo prompt.
     pub needs_sudo: bool,
     /// Runs the commands, parses their output and decides the outcome.

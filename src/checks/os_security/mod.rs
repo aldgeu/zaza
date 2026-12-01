@@ -29,6 +29,7 @@ pub static PLATFORM: Check = Check {
     name: "Platform",
     rationale: "Which operating system and version zaza is checking.",
     fix: "Nothing to fix.",
+    gates: &[],
     needs_sudo: false,
     run: platform,
 };
@@ -39,6 +40,7 @@ static NOT_YET: Check = Check {
     name: "OS checks",
     rationale: "OS Security checks exist for macOS only so far.",
     fix: "Nothing to fix.",
+    gates: &[],
     needs_sudo: false,
     run: |_| Ok(Outcome::skip("OS Security checks are macOS only for now")),
 };

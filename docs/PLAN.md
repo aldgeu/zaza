@@ -96,7 +96,8 @@ Reads the user and system TCC databases with `/usr/bin/sqlite3 -readonly` and li
 
 ```
 src/
-  main.rs                parse args, call zaza::run
+  main.rs                parse args, print the banner (colour only), call zaza::run
+  banner.rs              the logo with its sunset gradient
   lib.rs                 actions, scan engine (parallel), --fail-on
   cli.rs                 clap definitions
   check.rs               Check, Status, Outcome, Problem
@@ -111,7 +112,7 @@ src/
     shell_security.rs
     ai_tools.rs
 tests/
-  common/mod.rs  cli.rs  engine.rs  report.rs  permissions.rs
+  common/mod.rs  cli.rs  banner.rs  engine.rs  report.rs  permissions.rs
   os_security.rs  shell_security.rs  ai_tools.rs
   fixtures/<category>/…  recorded command output, scrubbed of identifiers
 ```

@@ -21,6 +21,12 @@ const XPROTECT_INFO: &str =
 /// Latest macOS major version known to this build (see `.cargo/config.toml`).
 pub const LATEST_MACOS_MAJOR: &str = env!("ZAZA_LATEST_MACOS_MAJOR");
 
+/// Parsed at compile time, so a bad value fails the build instead of a scan.
+const LATEST_MAJOR: u32 = match u32::from_str_radix(LATEST_MACOS_MAJOR, 10) {
+    Ok(v) => v,
+    Err(_) => panic!("ZAZA_LATEST_MACOS_MAJOR must be a number"),
+};
+
 /// `softwareupdate --list` asks Apple's servers and can be slow.
 const SOFTWAREUPDATE_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -33,6 +39,7 @@ pub static CHECKS: &[Check] = &[
                     and only fully supports the latest major version.",
         fix: "System Settings → General → Software Update: install pending updates and upgrade \
               to the latest macOS.",
+        gates: &[Status::Fail, Status::Warn],
         needs_sudo: false,
         run: version,
     },
@@ -43,6 +50,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "Security responses and XProtect data only arrive quickly when automatic \
                     updates are on.",
         fix: "System Settings → General → Software Update → Automatic Updates: turn everything on.",
+        gates: &[Status::Warn],
         needs_sudo: false,
         run: auto_updates,
     },
@@ -54,6 +62,7 @@ pub static CHECKS: &[Check] = &[
                     Secure Boot stop malware from modifying macOS or running unsigned code.",
         fix: "Re-enable the protection that is off. SIP, the signed system volume and Secure Boot \
               are changed from macOS Recovery; Gatekeeper with `sudo spctl --global-enable`.",
+        gates: &[Status::Fail],
         needs_sudo: false,
         run: default_security,
     },
@@ -64,6 +73,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "Without disk encryption anyone with the laptop can read all data, \
                     including credentials and source code.",
         fix: "System Settings → Privacy & Security → FileVault: turn on.",
+        gates: &[Status::Fail, Status::Warn],
         needs_sudo: false,
         run: disk_encryption,
     },
@@ -71,9 +81,10 @@ pub static CHECKS: &[Check] = &[
         id: "os.firewall",
         category: Category::OsSecurity,
         name: "Firewall",
-        rationale: "The firewall blocks unsolicited incoming connections, for example to dev \
-                    servers and local AI model servers; stealth mode hides the Mac from scans.",
-        fix: "System Settings → Network → Firewall: turn on, and enable stealth mode in Options.",
+        rationale: "The Firewall blocks unsolicited incoming connections, for example to dev \
+                    servers and local AI model servers; Stealth Mode hides the Mac from scans.",
+        fix: "System Settings → Network → Firewall: turn on, and enable Stealth Mode in Options.",
+        gates: &[Status::Fail, Status::Warn],
         needs_sudo: false,
         run: firewall,
     },
@@ -85,6 +96,7 @@ pub static CHECKS: &[Check] = &[
                     session, including unlocked AI agents and terminals.",
         fix: "System Settings → Users & Groups: turn off automatic login. System Settings → Lock \
               Screen: require a password immediately (at most 5 minutes) after sleep or screen saver.",
+        gates: &[Status::Fail, Status::Warn],
         needs_sudo: false,
         run: login,
     },
@@ -94,6 +106,7 @@ pub static CHECKS: &[Check] = &[
         name: "AirDrop",
         rationale: "AirDrop open to everyone lets strangers nearby send files to your Mac.",
         fix: "Control Centre → AirDrop: choose Contacts Only or turn it off.",
+        gates: &[Status::Fail],
         needs_sudo: false,
         run: airdrop,
     },
@@ -121,9 +134,7 @@ fn version(ctx: &Ctx) -> Result<Outcome, Problem> {
     let raw = out.stdout.trim();
     let installed =
         parse_version(raw).ok_or_else(|| unexpected(SW_VERS, &out, "unexpected version"))?;
-    let latest: u32 = LATEST_MACOS_MAJOR
-        .parse()
-        .expect("ZAZA_LATEST_MACOS_MAJOR is a number");
+    let latest = LATEST_MAJOR;
 
     let mut parts = vec![match latest.checked_sub(installed.0) {
         None => Outcome::info(format!(
@@ -254,9 +265,9 @@ fn ssv(ctx: &Ctx) -> Result<Outcome, Problem> {
     let out = ctx.run(CSRUTIL, &["authenticated-root", "status"])?;
     let text = out.text();
     if text.contains("Authenticated Root status: enabled") {
-        Ok(Outcome::pass("signed system volume on"))
+        Ok(Outcome::pass("SSV on"))
     } else if text.contains("Authenticated Root status: disabled") {
-        Ok(Outcome::fail("signed system volume is off"))
+        Ok(Outcome::fail("SSV is off"))
     } else {
         Err(unexpected(CSRUTIL, &out, "unexpected output"))
     }
@@ -285,8 +296,9 @@ fn secure_boot(ctx: &Ctx) -> Result<Outcome, Problem> {
     let out = ctx.run_ok(SYSTEM_PROFILER, &["-json", "SPiBridgeDataType"])?;
     let json: serde_json::Value = serde_json::from_str(&out.stdout)
         .map_err(|_| unexpected(SYSTEM_PROFILER, &out, "invalid JSON"))?;
-    let policy = json["SPiBridgeDataType"]
-        .as_array()
+    let policy = json
+        .get("SPiBridgeDataType")
+        .and_then(serde_json::Value::as_array)
         .and_then(|items| items.iter().find_map(|i| i["ibridge_secure_boot"].as_str()));
     Ok(match policy {
         Some("Full Security") => Outcome::pass("Secure Boot: Full Security"),
@@ -313,23 +325,23 @@ fn disk_encryption(ctx: &Ctx) -> Result<Outcome, Problem> {
     }
 }
 
-// ---- os.firewall ------------------------------------------------------------------------
+// ---- os.Firewall ------------------------------------------------------------------------
 
 fn firewall(ctx: &Ctx) -> Result<Outcome, Problem> {
     let global = ctx.run_ok(SOCKETFILTERFW, &["--getglobalstate"])?;
     let text = global.text().to_lowercase();
     if text.contains("disabled") || text.contains("state = 0") {
-        return Ok(Outcome::fail("firewall is off"));
+        return Ok(Outcome::fail("Firewall is off"));
     }
     if !text.contains("enabled") {
         return Err(unexpected(SOCKETFILTERFW, &global, "unexpected output"));
     }
     let stealth = ctx.run_ok(SOCKETFILTERFW, &["--getstealthmode"])?;
     let text = stealth.text().to_lowercase();
-    if text.contains("stealth mode is on") || text.contains("stealth mode enabled") {
-        Ok(Outcome::pass("firewall and stealth mode are on"))
-    } else if text.contains("stealth mode is off") || text.contains("stealth mode disabled") {
-        Ok(Outcome::warn("firewall is on, stealth mode is off"))
+    if text.contains("Stealth Mode is on") || text.contains("Stealth Mode enabled") {
+        Ok(Outcome::pass("Firewall and Stealth Mode are on"))
+    } else if text.contains("Stealth Mode is off") || text.contains("Stealth Mode disabled") {
+        Ok(Outcome::warn("Firewall is on, Stealth Mode is off"))
     } else {
         Err(unexpected(SOCKETFILTERFW, &stealth, "unexpected output"))
     }
