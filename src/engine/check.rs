@@ -33,14 +33,21 @@ impl Check {
     }
 }
 
+/// Report sections. Checks are listed per category in `checks::all()`, which sets the order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Category {
-    #[serde(rename = "os-security")]
     OsSecurity,
-    #[serde(rename = "shell-security")]
     ShellSecurity,
-    #[serde(rename = "ai-tools")]
-    AiTools,
+    NetworkSecurity,
+    GitGlobalSecurity,
+    GitLocalSecurity,
+    BrewSecurity,
+    NpmSecurity,
+    DockerSecurity,
+    AwsSecurity,
+    ClaudeCodeSecurity,
+    CodexSecurity,
 }
 
 impl fmt::Display for Category {
@@ -48,7 +55,15 @@ impl fmt::Display for Category {
         f.write_str(match self {
             Category::OsSecurity => "OS Security",
             Category::ShellSecurity => "Shell Security",
-            Category::AiTools => "AI Tools",
+            Category::NetworkSecurity => "Network Security",
+            Category::GitGlobalSecurity => "Git Global Security",
+            Category::GitLocalSecurity => "Git Local Security",
+            Category::BrewSecurity => "Brew Security",
+            Category::NpmSecurity => "NPM Security",
+            Category::DockerSecurity => "Docker Security",
+            Category::AwsSecurity => "AWS Security",
+            Category::ClaudeCodeSecurity => "Anthropic Claude Code Security",
+            Category::CodexSecurity => "OpenAI Codex Security",
         })
     }
 }

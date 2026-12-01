@@ -1,6 +1,6 @@
 # zaza 0.1.0 plan
 
-Status: **approved; milestones 1–5 implemented** on branch `chore/implement-initial-macos-checks`. Milestone 6 (release) is open.
+Status: **approved; milestones 1–5 implemented**, milestone 7 (more check categories) implemented on branch `feat/more-checks`. Milestone 6 (release) is open.
 
 ## Goal
 
@@ -9,7 +9,7 @@ A single read-only command, `zaza`, that a developer runs on their MacBook to se
 Principles:
 - **Read-only.** zaza never installs, changes or deletes anything. It prints what to do instead. The only file it writes is the JSON report, when asked.
 - **Built-in checks only.** Checks are compiled into the binary. Configuration (later) may turn checks on/off and tune thresholds, never define commands to run.
-- **No secrets in output.** Details name the setting, never file contents, credential values or user names.
+- **No secrets in output.** Details name the setting, never file contents, credential values or user names. Paths under the home folder are shown as `~/…`. Credential helper values and URL user info are never echoed. SSH key files are read only up to their first 200 bytes, enough to see whether they are encrypted, never the key material.
 - **Offline**, except Apple's own `softwareupdate --list`.
 
 ## Command line
@@ -54,7 +54,7 @@ Colours use `anstyle`. Fail and Warn lines show the fix underneath.
 
 All commands were verified on macOS 27.2 (Apple silicon) to work without sudo unless marked.
 
-### OS Security (`checks/os_security/macos.rs`)
+### OS Security (`checks/os_security/macos/mod.rs`)
 
 | Id | Source | Result |
 |---|---|---|
@@ -67,22 +67,86 @@ All commands were verified on macOS 27.2 (Apple silicon) to work without sudo un
 | `os.login` | `autoLoginUser` in `com.apple.loginwindow`; `sysadminctl -screenLock status` | Auto-login or no screen lock Fail; delay over 5 minutes Warn. |
 | `os.airdrop` | `DiscoverableMode` in `com.apple.sharingd` | Everyone Fail; Off, Contacts Only or unset Pass. |
 
+Additional macOS rows (`checks/os_security/macos/{sharing,privacy}.rs`):
+
+| Id | Source | Result |
+|---|---|---|
+| `os.sharing` | launchd jobs that exist only while on (`launchctl print system/<job>` exit 0 vs 113) for Remote Login, Screen Sharing, File Sharing, Remote Apple Events; `RemoteManagement.launchd` flag file; `com.apple.nat` `NAT` (Internet Sharing); `cupsctl` `_share_printers`; `com.apple.amp.mediasharingd`; `-currentHost com.apple.Bluetooth PrefKeyServicesEnabled`; `AssetCacheManagerUtil status`; `-currentHost com.apple.controlcenter AirplayRecieverEnabled` (Apple's spelling, also `…Receiver…`) | Any service on Fail. AirPlay Receiver on, or unset (on is the macOS default) Warn. Where its access level (own devices / network / everyone) is stored is not known yet, so "network/everyone" is not a Fail yet. |
+| `os.privacy-permissions` | the TCC databases, as `--list-permissions` | Info: number of apps per permission (Full Disk Access, Accessibility, Screen Recording, Input Monitoring, Automation, Developer Tools, Camera, Microphone). Without Full Disk Access for the terminal: Skip. |
+
 ### Shell Security (`checks/shell_security.rs`)
 
 | Id | Source | Result |
 |---|---|---|
 | `shell.login-shell` | `dscl . -read /Users/$USER UserShell`, fallback `$SHELL` | Info |
-| `shell.homebrew` | `/opt/homebrew/bin/brew`, `/usr/local/bin/brew` exist (not executed) | Info |
 | `shell.sudo-session` | `sudo -n /usr/bin/true` (never prompts) | Works without password (cached session or NOPASSWD) Warn |
 | `shell.sudo-timeout` | `sudo -V` as root (**needs sudo**) | 0 Pass, > 0 Warn, never expires Fail |
-| `shell.ssh-permissions` | file modes only, keys are never opened | `~/.ssh` not 700, private keys (`id_*`, `*.pem`, `*.key`) not 600, or other files writable by others Fail |
+| `shell.ssh-permissions` | file modes; a file is a private key by name (`id_*`, `*.pem`, `*.key`) or by its first line | `~/.ssh` not 700, private keys not 600, or other files writable by others Fail |
+| `shell.ssh-keys` | first 200 bytes of each file in `~/.ssh`: OpenSSH keys without a passphrase start with the fixed base64 text of `openssh-key-v1` + cipher `none`; PEM keys have a `Proc-Type: 4,ENCRYPTED` line when encrypted; PKCS#8 says `ENCRYPTED` in the header. No base64 decoding, no dependency. | No passphrase on an `id_*` key Fail, on another key Warn; unknown format Info. No key files and `IdentityAgent` in `~/.ssh/config`: Pass (agent). |
+| `shell.exported-secrets` | `.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.bash_profile`, `.bash_login`, `.bashrc`, `.profile`, `.config/fish/config.fish`, whatever the login shell is | A literal value for a name ending in `_API_KEY` (`export`, plain, `typeset -x`, fish `set -gx`, `launchctl setenv`) Fail with file, line and name. Values filled in at runtime (`$(…)`, `${…}`, backticks, fish `(…)`) are fine. More name suffixes go into `SECRET_NAME_SUFFIXES`. |
 
-### AI Tools (`checks/ai_tools.rs`)
+### Network Security (`checks/network.rs`)
 
 | Id | Source | Result |
 |---|---|---|
-| `ai.claude-code-user` | `~/.claude/settings.json` | bypassPermissions or broad allow rules (`Bash(*)`, `Bash(curl:*)`, ...) Fail; suppressed bypass warning, `enableAllProjectMcpServers`, sandbox off Warn |
-| `ai.claude-code-project` | `DIR/.claude/settings.json` and `settings.local.json` | same rules |
+| `net.listening-ports` | `netstat -anv -p tcp` (all users' sockets and their process, no sudo) combined with `lsof +c 0 -nP -iTCP -sTCP:LISTEN -F cn` (full process names, own processes only) | Non-loopback listener of an app Warn; of a macOS daemon (`rapportd`, `ControlCenter`, …) Info; all on localhost Pass. **Gotcha:** on macOS 27, `netstat` started from an ad-hoc-signed binary (a local build) prints nothing at all; then only lsof's own-process view is used and the detail says so. |
+| `net.netrc` | `~/.netrc` (only the `password` keyword is counted) and its mode | Passwords in it or mode not 600 Fail; exists without passwords Info. |
+
+### Git Global Security / Git Local Security (`checks/git/`)
+
+| Id | Source | Result |
+|---|---|---|
+| `git-global.credential-store` | `git -C / config --show-scope --get-regexp '^credential\..*helper$'` (system + global scopes; an empty value resets the list), `~/.git-credentials`, `~/.config/git/credentials` | `store` in system or global config, or a credential file present, Fail. Git: Homebrew's first; `/usr/bin/git` only when `xcode-select -p` succeeds (otherwise it is a stub that opens an install dialog). |
+| `git-local.credential-store` | same command with `-C DIR`, local and worktree scopes | `store` Fail; not a repository or another owner's repository Skip. |
+
+### Brew Security (`checks/brew.rs`, macOS)
+
+| Id | Source | Result |
+|---|---|---|
+| `brew.install` | `/opt/homebrew/bin/brew` or `/usr/local/bin/brew` exists (moved from Shell Security) | Info |
+| `brew.last-update` | newest modification time of `<repository>/.git/FETCH_HEAD` and `~/Library/Caches/Homebrew/api/{formula,cask}_names.txt` (`HOMEBREW_CACHE` respected); `brew` is never run | Older than 7 days Warn; no record Warn. |
+
+### NPM Security (`checks/npm.rs`)
+
+All read `~/.npmrc`; Skip when there is neither npm on `PATH` nor `~/.npmrc`.
+
+| Id | Result |
+|---|---|
+| `npm.auth-token` | `_authToken`, `_auth` or `_password` with a literal value (not `${…}`) Fail, shown by line and key only. |
+| `npm.ignore-scripts` | `ignore-scripts=true` Pass, otherwise Warn. |
+| `npm.registry` | `http://` registry or `strict-ssl=false` Fail. |
+
+### Docker Security (`checks/docker.rs`, macOS)
+
+Skip when there is neither a docker CLI nor `~/.docker/daemon.json` (Docker Desktop's engine config).
+
+| Id | Source | Result |
+|---|---|---|
+| `docker.published-ports` | `"ip"` in `daemon.json`; `docker ps --format {{.Ports}}` | No `"ip": "127.0.0.1"` Warn; running containers published on `0.0.0.0`/`[::]` Fail (ports only, no container names); Docker not running Info. |
+| `docker.tcp-daemon` | `hosts` with `tcp://` and no `tls`/`tlsverify` in `daemon.json`; anything listening on port 2375 (same listener list as `net.listening-ports`) | Either Fail. |
+
+### AWS Security (`checks/aws.rs`)
+
+Skip without `~/.aws` (or `AWS_SHARED_CREDENTIALS_FILE`).
+
+| Id | Result |
+|---|---|
+| `aws.static-keys` | `aws_access_key_id` starting with `AKIA` (long-lived) Warn with profile names only; `ASIA` (temporary) is fine. |
+| `aws.credentials-permissions` | credentials file not 600 Fail. |
+
+### Anthropic Claude Code Security (`checks/claude_code.rs`)
+
+| Id | Source | Result |
+|---|---|---|
+| `claude-code.install` | `claude` on `PATH`, `~/.local/bin`, `~/.claude/local`, `~/.npm-global/bin`, `/opt/homebrew/bin`, `/usr/local/bin`; symlinks resolved; never executed | Real path in a Homebrew `Cellar/` or `Caskroom/` Pass; npm (`/node_modules/`, also when linked into `/opt/homebrew/bin`) or anything else Warn; not installed Info. |
+| `claude-code.user-settings` | `~/.claude/settings.json` | bypassPermissions or broad allow rules (`Bash(*)`, `Bash(curl:*)`, ...) Fail; suppressed bypass warning, `enableAllProjectMcpServers`, sandbox off Warn |
+| `claude-code.project-settings` | `DIR/.claude/settings.json` and `settings.local.json` | same rules |
+
+### OpenAI Codex Security (`checks/codex.rs`)
+
+| Id | Result |
+|---|---|
+| `codex.install` | same rule as `claude-code.install`. Codex settings (`~/.codex/config.toml`) are not checked yet: no TOML parser without a new dependency. |
 
 ## External tools and `--install`
 
@@ -109,14 +173,17 @@ src/
     banner.rs            the logo with its sunset gradient
     progress.rs          "running checks..." line while the scan runs
     report.rs            text and JSON output
-  checks/
+  checks/                one file or folder per report section, in report order
     mod.rs               registry
-    os_security/{mod.rs, macos.rs}
-    shell_security.rs
-    ai_tools.rs
+    support.rs           shared helpers (platform guards, Homebrew-or-not install source)
+    os_security/{mod.rs, macos/{mod.rs, sharing.rs, privacy.rs}}
+    shell_security.rs  network.rs  brew.rs  npm.rs  docker.rs  aws.rs
+    git/{mod.rs, global.rs, local.rs}
+    claude_code.rs  codex.rs
 tests/
   common/mod.rs  cli.rs  banner.rs  engine.rs  report.rs  permissions.rs
-  os_security.rs  shell_security.rs  ai_tools.rs
+  os_security.rs  shell_security.rs  network.rs  git.rs  brew.rs  npm.rs  docker.rs  aws.rs
+  claude_code.rs  codex.rs
   fixtures/<category>/…  recorded command output, scrubbed of identifiers
 ```
 
@@ -132,10 +199,17 @@ tests/
 4. ~~Shell Security checks and the sudo flow.~~
 5. ~~`--list-permissions`, parallel `softwareupdate`, JSON output.~~
 6. **Release.** Homebrew tap formula (`brew install aldgeu/tap/zaza`; homebrew-core needs more project history first), tag `v0.1.0`.
+7. ~~More categories: Network, Git Global/Local, Brew, NPM, Docker, AWS, Claude Code and Codex install source; SSH key passphrases, secrets in shell startup files, sharing services, privacy permission counts.~~
 
 ## TODO (after 0.1.0)
 
-- Check configuration file (enable/disable, thresholds; no commands).
-- New categories: shell setup (secrets in startup files), Docker (`~/.docker/config.json` credentials), git global config (`credential.helper=store`, `safe.directory=*`, writable `core.hooksPath`), npm global config (`~/.npmrc` tokens). Prefer reading config files over running third-party tools; add a redaction helper before checks that read credential files.
-- More AI tool checks: Codex approval/sandbox, Cursor auto-run, MCP configs with inline tokens or unpinned `npx` servers.
+- Check configuration file (enable/disable, thresholds such as the Homebrew update age; no commands).
+- MCP servers across clients: unpinned `npx`/`uvx` servers, tokens written into the config, plain-http remotes.
+- Agent guardrails: `--dangerously-skip-permissions` / `--yolo` aliases in shell startup files, VS Code / Copilot auto-approve.
+- Prompt-injection surface: invisible or direction-changing Unicode in `CLAUDE.md`, `AGENTS.md`, rules files.
+- Codex and Cursor settings (Codex needs a TOML parser: dependency decision).
+- AirPlay Receiver access level, so "anyone on the network / everyone" can Fail.
+- `net.listening-ports`: optionally run lsof in the sudo call for a complete list when netstat gives no output; check whether a signed release binary avoids the netstat gotcha.
+- More secret name suffixes for `shell.exported-secrets` (`_TOKEN`, `_SECRET`, `AWS_SECRET_ACCESS_KEY`).
+- Docker credentials in `~/.docker/config.json`; git `safe.directory=*` and writable `core.hooksPath`.
 - Linux support, then Windows.

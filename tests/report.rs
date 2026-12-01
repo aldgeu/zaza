@@ -11,7 +11,7 @@ fn results() -> Vec<CheckResult> {
         ("os.airdrop", Status::Pass, "AirDrop is off"),
         ("shell.sudo-timeout", Status::Skip, "needs sudo"),
         ("shell.sudo-session", Status::Warn, "cached"),
-        ("ai.claude-code-user", Status::Error, "cannot parse"),
+        ("claude-code.user-settings", Status::Error, "cannot parse"),
     ]
     .into_iter()
     .map(|(id, status, detail)| CheckResult {
@@ -27,7 +27,7 @@ fn text_report_groups_marks_and_summarises() {
     for needle in [
         "OS Security",
         "Shell Security",
-        "AI Tools",
+        "Anthropic Claude Code Security",
         "  i Platform",
         "  ✗ Firewall",
         "  ✓ AirDrop",

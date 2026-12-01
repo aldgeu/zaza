@@ -1,5 +1,8 @@
 //! macOS OS Security checks. Every command here was verified to work without sudo.
 
+pub mod privacy;
+pub mod sharing;
+
 use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
 use crate::engine::ctx::{Ctx, unexpected};
 use std::time::Duration;
@@ -30,6 +33,7 @@ const LATEST_MAJOR: u32 = match u32::from_str_radix(LATEST_MACOS_MAJOR, 10) {
 /// `softwareupdate --list` asks Apple's servers and can be slow.
 const SOFTWAREUPDATE_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// The core macOS checks; `all()` adds sharing and privacy.
 pub static CHECKS: &[Check] = &[
     Check {
         id: "os.version",
@@ -111,6 +115,15 @@ pub static CHECKS: &[Check] = &[
         run: airdrop,
     },
 ];
+
+/// Every macOS check, in report order.
+pub fn all() -> Vec<&'static Check> {
+    CHECKS
+        .iter()
+        .chain(sharing::CHECKS)
+        .chain(privacy::CHECKS)
+        .collect()
+}
 
 // ---- os.version -------------------------------------------------------------------------
 
@@ -243,7 +256,7 @@ fn default_security(ctx: &Ctx) -> Result<Outcome, Problem> {
 }
 
 /// Turns one sub-check's problem into a partial outcome, so one failure doesn't hide others.
-fn part(result: Result<Outcome, Problem>) -> Outcome {
+pub(crate) fn part(result: Result<Outcome, Problem>) -> Outcome {
     match result {
         Ok(o) => o,
         Err(Problem::Skip(m)) => Outcome::info(m),

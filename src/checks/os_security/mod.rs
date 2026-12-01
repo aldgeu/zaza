@@ -10,14 +10,14 @@ use std::path::Path;
 
 pub fn all() -> Vec<&'static Check> {
     let mut checks = vec![&PLATFORM];
-    checks.extend(macos::CHECKS);
+    checks.extend(macos::all());
     checks
 }
 
 pub fn for_os(os: &Os) -> Vec<&'static Check> {
     let mut checks = vec![&PLATFORM];
     match os {
-        Os::Macos => checks.extend(macos::CHECKS),
+        Os::Macos => checks.extend(macos::all()),
         _ => checks.push(&NOT_YET),
     }
     checks

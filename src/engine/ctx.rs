@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The sudo batch includes the time the user takes to type the password.
@@ -264,7 +264,27 @@ impl Ctx {
             return Ok(Some(out.stdout.trim().to_string()));
         }
         let text = out.text();
-        if text.contains("does not exist") || text.contains("Could not find") {
+        // "Domain … not found" when the preference file itself is missing.
+        if text.contains("does not exist")
+            || text.contains("Could not find")
+            || text.contains("not found")
+        {
+            return Ok(None);
+        }
+        Err(unexpected("/usr/bin/defaults", &out, "unexpected output"))
+    }
+
+    /// `defaults -currentHost read <domain> <key>`: per-machine (ByHost) preferences.
+    pub fn defaults_read_host(&self, domain: &str, key: &str) -> Result<Option<String>, Problem> {
+        let out = self.run("/usr/bin/defaults", &["-currentHost", "read", domain, key])?;
+        if out.code == 0 {
+            return Ok(Some(out.stdout.trim().to_string()));
+        }
+        let text = out.text();
+        if text.contains("does not exist")
+            || text.contains("Could not find")
+            || text.contains("not found")
+        {
             return Ok(None);
         }
         Err(unexpected("/usr/bin/defaults", &out, "unexpected output"))
@@ -276,7 +296,9 @@ impl Ctx {
         match &self.backend {
             Backend::System => path.exists(),
             Backend::Fake(f) => {
-                f.programs.iter().any(|p| p == path) || f.entries.contains_key(path)
+                f.programs.iter().any(|p| p == path)
+                    || f.entries.contains_key(path)
+                    || f.links.contains_key(path)
             }
         }
     }
@@ -325,6 +347,95 @@ impl Ctx {
                 .filter(|(p, e)| p.parent() == Some(dir) && matches!(e, Entry::File { .. }))
                 .map(|(p, _)| p.clone())
                 .collect()),
+        }
+    }
+
+    /// The first `max` bytes of a file; `None` when it does not exist. For files that may
+    /// hold secrets (SSH keys): only the start is read, so the secret part never is.
+    pub fn read_head(&self, path: &Path, max: usize) -> Result<Option<Vec<u8>>, Problem> {
+        match &self.backend {
+            Backend::System => {
+                let file = match std::fs::File::open(path) {
+                    Ok(f) => f,
+                    Err(e) => return io_problem(path, e),
+                };
+                let mut buf = Vec::with_capacity(max);
+                match file.take(max as u64).read_to_end(&mut buf) {
+                    Ok(_) => Ok(Some(buf)),
+                    Err(e) => io_problem(path, e),
+                }
+            }
+            Backend::Fake(f) => Ok(match f.entries.get(path) {
+                Some(Entry::File { contents, .. }) => {
+                    Some(contents.as_bytes().iter().take(max).copied().collect())
+                }
+                _ => None,
+            }),
+        }
+    }
+
+    /// Last modification time; `None` when the path does not exist.
+    pub fn modified(&self, path: &Path) -> Result<Option<SystemTime>, Problem> {
+        match &self.backend {
+            Backend::System => match std::fs::metadata(path).and_then(|m| m.modified()) {
+                Ok(t) => Ok(Some(t)),
+                Err(e) => io_problem(path, e),
+            },
+            Backend::Fake(f) => Ok(f.modified.get(path).copied()),
+        }
+    }
+
+    /// The current time (fixed on a fake machine).
+    pub fn now(&self) -> SystemTime {
+        match &self.backend {
+            Backend::System => SystemTime::now(),
+            Backend::Fake(f) => f.now,
+        }
+    }
+
+    /// `path` with every symlink resolved; `None` when it does not exist.
+    pub fn real_path(&self, path: &Path) -> Option<PathBuf> {
+        match &self.backend {
+            Backend::System => std::fs::canonicalize(path).ok(),
+            Backend::Fake(f) => {
+                let mut current = path.to_path_buf();
+                // A bounded walk, so a symlink loop in a test cannot hang.
+                for _ in 0..16 {
+                    match f.links.get(&current) {
+                        Some(target) => current = target.clone(),
+                        None => break,
+                    }
+                }
+                self.exists(&current).then_some(current)
+            }
+        }
+    }
+
+    /// Every `name` found in the directories of `$PATH`, then in `extra_dirs`, without
+    /// duplicates, in that order.
+    pub fn find_program(&self, name: &str, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
+        let path_var = self.env("PATH").unwrap_or_default();
+        let mut found: Vec<PathBuf> = Vec::new();
+        let dirs = path_var
+            .split(':')
+            .filter(|d| d.starts_with('/'))
+            .map(PathBuf::from)
+            .chain(extra_dirs.iter().cloned());
+        for dir in dirs {
+            let candidate = dir.join(name);
+            if !found.contains(&candidate) && self.exists(&candidate) {
+                found.push(candidate);
+            }
+        }
+        found
+    }
+
+    /// `path` for display: the home directory shown as `~`, so reports carry no user name.
+    pub fn tilde(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => path.display().to_string(),
         }
     }
 
@@ -387,6 +498,26 @@ impl Ctx {
 
     pub fn with_env(mut self, name: &str, value: &str) -> Self {
         self.fake_mut().env.insert(name.into(), value.into());
+        self
+    }
+
+    /// Sets a file's modification time (the file must be added separately).
+    pub fn with_modified(mut self, path: &str, time: SystemTime) -> Self {
+        self.fake_mut().modified.insert(PathBuf::from(path), time);
+        self
+    }
+
+    /// Sets the fake machine's clock.
+    pub fn with_now(mut self, time: SystemTime) -> Self {
+        self.fake_mut().now = time;
+        self
+    }
+
+    /// Adds a symlink `link` pointing to the absolute path `target`.
+    pub fn with_symlink(mut self, link: &str, target: &str) -> Self {
+        self.fake_mut()
+            .links
+            .insert(PathBuf::from(link), PathBuf::from(target));
         self
     }
 
@@ -458,7 +589,8 @@ fn run_system(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOutp
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for keep in ["HOME", "USER", "LOGNAME", "TMPDIR"] {
+    // XDG_CONFIG_HOME: git and other tools look for user config there.
+    for keep in ["HOME", "USER", "LOGNAME", "TMPDIR", "XDG_CONFIG_HOME"] {
         if let Some(v) = std::env::var_os(keep) {
             cmd.env(keep, v);
         }
@@ -542,13 +674,31 @@ fn run_child(mut cmd: Command, name: &str, timeout: Duration) -> Result<CmdOutpu
 
 // ---- fake machine -------------------------------------------------------------------
 
-#[derive(Default)]
 struct Fake {
     programs: Vec<PathBuf>,
     commands: BTreeMap<String, CmdOutput>,
     entries: BTreeMap<PathBuf, Entry>,
+    links: BTreeMap<PathBuf, PathBuf>,
+    modified: BTreeMap<PathBuf, SystemTime>,
     env: BTreeMap<String, String>,
+    now: SystemTime,
     sudo_prompt_succeeds: bool,
+}
+
+impl Default for Fake {
+    fn default() -> Self {
+        Self {
+            programs: Vec::new(),
+            commands: BTreeMap::new(),
+            entries: BTreeMap::new(),
+            links: BTreeMap::new(),
+            modified: BTreeMap::new(),
+            env: BTreeMap::new(),
+            // 2026-12-01 00:00 UTC: a fixed clock keeps age-based checks deterministic.
+            now: SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_083_200),
+            sudo_prompt_succeeds: false,
+        }
+    }
 }
 
 impl Fake {
