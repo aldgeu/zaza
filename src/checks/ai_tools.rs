@@ -1,7 +1,7 @@
 //! AI Tools: settings of AI coding assistants, per user and per project.
 
-use crate::check::{Category, Check, Outcome, Problem, Status, worst};
-use crate::ctx::Ctx;
+use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
+use crate::engine::ctx::Ctx;
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -15,7 +15,7 @@ pub static CHECKS: &[Check] = &[
         fix: "Remove `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt` and \
               `enableAllProjectMcpServers`; replace broad allow rules like `Bash(*)` with narrow ones.",
         gates: &[Status::Fail, Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: claude_code_user,
     },
     Check {
@@ -27,7 +27,7 @@ pub static CHECKS: &[Check] = &[
         fix: "Review the project's .claude/settings.json and .claude/settings.local.json and \
               remove the reported settings.",
         gates: &[Status::Fail, Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: claude_code_project,
     },
 ];

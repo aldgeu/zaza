@@ -4,8 +4,8 @@ pub mod ai_tools;
 pub mod os_security;
 pub mod shell_security;
 
-use crate::check::Check;
-use crate::ctx::Os;
+use crate::engine::check::Check;
+use crate::engine::ctx::Os;
 
 /// Every check zaza knows, for `--list-checks` and `--explain`.
 pub fn all() -> Vec<&'static Check> {

@@ -1,6 +1,9 @@
-use crate::ctx::Ctx;
+use crate::engine::ctx::Ctx;
 use serde::Serialize;
 use std::fmt;
+
+/// Program and arguments of one command, e.g. `&["/usr/bin/sudo", "-V"]`.
+pub type CommandLine = &'static [&'static str];
 
 /// A built-in check. Checks are plain data listed in their category file.
 pub struct Check {
@@ -16,10 +19,18 @@ pub struct Check {
     /// Problem statuses this check can report (`Fail`, `Warn` or both); empty when it only
     /// informs. Shown by `--list-checks`; `evaluate` asserts in debug builds that it is complete.
     pub gates: &'static [Status],
-    /// The check needs root; zaza runs it only after the sudo prompt.
-    pub needs_sudo: bool,
+    /// Commands (program, then arguments) the check runs as root with `Ctx::run_sudo`;
+    /// empty when it needs no root. zaza runs all of them in one sudo call and hands each
+    /// check the recorded output, so sudo's credential cache (often off) is not needed.
+    pub sudo_commands: &'static [CommandLine],
     /// Runs the commands, parses their output and decides the outcome.
     pub run: fn(&Ctx) -> Result<Outcome, Problem>,
+}
+
+impl Check {
+    pub fn needs_sudo(&self) -> bool {
+        !self.sudo_commands.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]

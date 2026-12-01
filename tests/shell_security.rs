@@ -4,8 +4,9 @@
 mod common;
 
 use common::*;
-use zaza::check::Status;
-use zaza::ctx::{Ctx, Os, Sudo};
+use std::collections::BTreeMap;
+use zaza::engine::check::Status;
+use zaza::engine::ctx::{CmdOutput, Ctx, Os, Sudo};
 
 // ---- shell.login-shell ------------------------------------------------------------------
 
@@ -68,17 +69,22 @@ fn sudo_v(minutes: &str) -> String {
     )
 }
 
+/// Sudo granted, with `sudo -V` recorded by the batch.
+fn granted(sudo_v_output: &str) -> Ctx {
+    let out = CmdOutput {
+        code: 0,
+        stdout: sudo_v_output.into(),
+        stderr: String::new(),
+    };
+    mac().with_sudo(Sudo::Granted(BTreeMap::from([(
+        "/usr/bin/sudo -V".to_string(),
+        out,
+    )])))
+}
+
 #[test]
 fn sudo_timeout_via_granted_sudo() {
-    let check = |minutes: &str| {
-        let ctx = mac().with_sudo(Sudo::Granted).with_command(
-            "/usr/bin/sudo -n /usr/bin/sudo -V",
-            0,
-            &sudo_v(minutes),
-            "",
-        );
-        run("shell.sudo-timeout", &ctx)
-    };
+    let check = |minutes: &str| run("shell.sudo-timeout", &granted(&sudo_v(minutes)));
     assert_status(&check("0.0"), Status::Pass);
     assert_status(&check("5.0"), Status::Warn);
     assert_status(&check("-1.0"), Status::Fail);
@@ -102,20 +108,17 @@ fn sudo_timeout_without_sudo_is_skipped() {
 
 #[test]
 fn sudo_timeout_unparseable_is_error() {
-    let ctx = mac().with_sudo(Sudo::Granted).with_command(
-        "/usr/bin/sudo -n /usr/bin/sudo -V",
-        0,
-        "Sudo version 2\n",
-        "",
+    assert_status(
+        &run("shell.sudo-timeout", &granted("Sudo version 2\n")),
+        Status::Error,
     );
-    assert_status(&run("shell.sudo-timeout", &ctx), Status::Error);
 }
 
 // ---- shell.ssh-permissions --------------------------------------------------------------
 
 const SSH: &str = "/home/test/.ssh";
 
-fn ssh(dir_mode: u32, files: &[(&str, u32)]) -> zaza::check::Outcome {
+fn ssh(dir_mode: u32, files: &[(&str, u32)]) -> zaza::engine::check::Outcome {
     let mut ctx = mac().with_dir(SSH, dir_mode);
     for (name, mode) in files {
         // Contents are irrelevant: zaza never opens key files.

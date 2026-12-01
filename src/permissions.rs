@@ -1,6 +1,6 @@
 //! `--list-permissions`: which apps hold Privacy & Security (TCC) permissions. Read-only.
 
-use crate::ctx::{Ctx, Os};
+use crate::engine::ctx::{Ctx, Os};
 use std::collections::BTreeMap;
 
 const SQLITE3: &str = "/usr/bin/sqlite3";

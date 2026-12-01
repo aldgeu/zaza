@@ -1,8 +1,8 @@
 //! Shared test helpers. Each `tests/*.rs` file includes this with `mod common;`.
 #![allow(dead_code)]
 
-use zaza::check::{Outcome, Status};
-use zaza::ctx::{Ctx, Os};
+use zaza::engine::check::{Outcome, Status};
+use zaza::engine::ctx::{Ctx, Os};
 
 /// Runs one check by id against a fake machine, the same way `zaza` does.
 pub fn run(id: &str, ctx: &Ctx) -> Outcome {

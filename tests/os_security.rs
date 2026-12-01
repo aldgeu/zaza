@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use zaza::check::Status;
-use zaza::ctx::{Ctx, Os};
+use zaza::engine::check::Status;
+use zaza::engine::ctx::{Ctx, Os};
 
 const SW_VERS: &str = "/usr/bin/sw_vers -productVersion";
 const SU_LIST: &str = "/usr/sbin/softwareupdate --list";
@@ -62,6 +62,7 @@ fn version_latest_without_updates_passes() {
         &version_ctx(&latest("2.1"), "softwareupdate_list_none"),
     );
     assert_status(&o, Status::Pass);
+    assert_eq!(o.detail, format!("macOS {} is up to date", latest("2.1")));
 }
 
 #[test]
@@ -277,7 +278,7 @@ fn default_security_unknown_output_is_error_but_failures_still_win() {
 
 // ---- os.disk-encryption -----------------------------------------------------------------
 
-fn filevault(stdout: &str) -> zaza::check::Outcome {
+fn filevault(stdout: &str) -> zaza::engine::check::Outcome {
     run(
         "os.disk-encryption",
         &mac().with_command("/usr/bin/fdesetup status", 0, stdout, ""),
@@ -299,7 +300,7 @@ fn filevault_states() {
 
 const FW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
 
-fn firewall(global: &str, stealth: &str) -> zaza::check::Outcome {
+fn firewall(global: &str, stealth: &str) -> zaza::engine::check::Outcome {
     let ctx = mac()
         .with_command(&format!("{FW} --getglobalstate"), 0, global, "")
         .with_command(&format!("{FW} --getstealthmode"), 0, stealth, "");
@@ -325,7 +326,7 @@ fn firewall_states() {
 
 const LOGINWINDOW: &str = "/Library/Preferences/com.apple.loginwindow";
 
-fn login(auto_login: bool, screen_lock: &str) -> zaza::check::Outcome {
+fn login(auto_login: bool, screen_lock: &str) -> zaza::engine::check::Outcome {
     let ctx = mac().with_command(
         "/usr/sbin/sysadminctl -screenLock status",
         0,

@@ -1,7 +1,7 @@
 //! Shell Security: login shell, Homebrew, sudo behaviour, SSH directory permissions.
 
-use crate::check::{Category, Check, Outcome, Problem, Status, worst};
-use crate::ctx::{Ctx, Os, Sudo, unexpected};
+use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
+use crate::engine::ctx::{Ctx, Os, Sudo, unexpected};
 use std::path::Path;
 
 const DSCL: &str = "/usr/bin/dscl";
@@ -16,7 +16,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "Which shell starts your terminal sessions, and so which startup files apply.",
         fix: "Nothing to fix.",
         gates: &[],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: login_shell,
     },
     Check {
@@ -26,7 +26,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "Whether Homebrew is installed, and where.",
         fix: "Nothing to fix.",
         gates: &[],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: homebrew,
     },
     Check {
@@ -37,7 +37,7 @@ pub static CHECKS: &[Check] = &[
                     agent or a malicious install script, can become root silently.",
         fix: "Run `sudo -k` to end the session; set the sudo timeout to 0 and remove NOPASSWD rules.",
         gates: &[Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: sudo_session,
     },
     Check {
@@ -48,7 +48,7 @@ pub static CHECKS: &[Check] = &[
                     use; anything running in your terminal during that window can use it.",
         fix: "Run `sudo visudo -f /etc/sudoers.d/timeout` and add `Defaults timestamp_timeout=0`.",
         gates: &[Status::Fail, Status::Warn],
-        needs_sudo: true,
+        sudo_commands: &[&[SUDO, "-V"]],
         run: sudo_timeout,
     },
     Check {
@@ -59,7 +59,7 @@ pub static CHECKS: &[Check] = &[
                     config that others can write.",
         fix: "Run `chmod 700 ~/.ssh` and `chmod 600` on each private key.",
         gates: &[Status::Fail],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: ssh_permissions,
     },
 ];

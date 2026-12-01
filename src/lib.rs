@@ -1,19 +1,17 @@
 //! zaza: checks a developer's machine for insecure settings in the Age of AI.
 
-pub mod banner;
-pub mod check;
 pub mod checks;
 pub mod cli;
-pub mod ctx;
+pub mod engine;
+pub mod output;
 pub mod permissions;
-pub mod report;
-pub mod sudo;
-pub mod tools;
 
-use check::{Check, Outcome, Problem, Status};
 use cli::{Cli, FailOn};
-use ctx::{Ctx, Sudo};
-use report::CheckResult;
+use engine::check::{Check, Outcome, Problem, Status};
+use engine::ctx::{Ctx, Sudo};
+use engine::{sudo, tools};
+use output::report::CheckResult;
+use output::{progress, report};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
@@ -105,7 +103,9 @@ pub fn fails(results: &[CheckResult], fail_on: FailOn) -> bool {
 }
 
 /// Runs every check for the context's OS: checks without sudo first (in parallel), then
-/// asks once for sudo and runs the rest. Results come back in report order.
+/// Runs every check for the context's OS: first the sudo prompt, which runs all sudo
+/// commands in one sudo call, then every check in parallel behind a progress indicator
+/// (sudo checks evaluate the recorded output). Results come back in report order.
 pub fn scan(mut ctx: Ctx, no_sudo: bool, interactive: bool) -> Vec<CheckResult> {
     if sudo::is_root(&ctx) {
         eprintln!(
@@ -115,15 +115,21 @@ pub fn scan(mut ctx: Ctx, no_sudo: bool, interactive: bool) -> Vec<CheckResult> 
         ctx.set_sudo(Sudo::Root);
     }
     let selected = checks::for_os(ctx.os());
-    let (needs_sudo, plain): (Vec<_>, Vec<_>) = selected.iter().partition(|c| c.needs_sudo);
+    let (early, rest): (Vec<&Check>, Vec<&Check>) = selected
+        .iter()
+        .partition(|c| sudo::BEFORE_PROMPT.contains(&c.id));
+    let needs_sudo: Vec<_> = rest.iter().copied().filter(|c| c.needs_sudo()).collect();
 
-    let mut results = run_parallel(&ctx, &plain);
-    let names: Vec<&str> = needs_sudo.iter().map(|c| c.name).collect();
-    let started_session = sudo::request(&mut ctx, &names, no_sudo, interactive);
-    results.extend(run_parallel(&ctx, &needs_sudo));
-    if started_session {
+    let mut results = run_parallel(&ctx, &early);
+    if sudo::request(&mut ctx, &needs_sudo, no_sudo, interactive) {
+        // The sudo output is recorded; drop the credential sudo may have cached.
         ctx.sudo_forget();
     }
+    results.extend(progress::while_running(
+        interactive,
+        "Running security checks",
+        || run_parallel(&ctx, &rest),
+    ));
 
     let order = |c: &Check| selected.iter().position(|s| s.id == c.id);
     results.sort_by_key(|r| order(r.check));

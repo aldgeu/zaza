@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use zaza::check::Status;
+use zaza::engine::check::Status;
 
 const USER_SETTINGS: &str = "/home/test/.claude/settings.json";
 const PROJECT_SETTINGS: &str = "/home/test/project/.claude/settings.json";

@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use zaza::ctx::{Ctx, Os};
+use zaza::engine::ctx::{Ctx, Os};
 
 const QUERY: &str = "SELECT client, service, auth_value FROM access WHERE auth_value > 0;";
 const USER_DB: &str = "/home/test/Library/Application Support/com.apple.TCC/TCC.db";

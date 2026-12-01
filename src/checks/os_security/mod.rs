@@ -4,8 +4,8 @@
 
 mod macos;
 
-use crate::check::{Category, Check, Outcome, Problem};
-use crate::ctx::{Ctx, Os};
+use crate::engine::check::{Category, Check, Outcome, Problem};
+use crate::engine::ctx::{Ctx, Os};
 use std::path::Path;
 
 pub fn all() -> Vec<&'static Check> {
@@ -30,7 +30,7 @@ pub static PLATFORM: Check = Check {
     rationale: "Which operating system and version zaza is checking.",
     fix: "Nothing to fix.",
     gates: &[],
-    needs_sudo: false,
+    sudo_commands: &[],
     run: platform,
 };
 
@@ -41,7 +41,7 @@ static NOT_YET: Check = Check {
     rationale: "OS Security checks exist for macOS only so far.",
     fix: "Nothing to fix.",
     gates: &[],
-    needs_sudo: false,
+    sudo_commands: &[],
     run: |_| Ok(Outcome::skip("OS Security checks are macOS only for now")),
 };
 

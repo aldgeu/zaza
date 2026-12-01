@@ -3,7 +3,7 @@ use clap::{Parser, ValueEnum};
 use std::io::Write;
 use std::process::ExitCode;
 use zaza::cli::{Cli, ColorChoice};
-use zaza::{banner, report};
+use zaza::output::{banner, report};
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {

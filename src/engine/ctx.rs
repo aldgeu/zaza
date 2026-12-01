@@ -1,7 +1,7 @@
 //! The only code that touches the machine. Checks call these helpers; tests swap in a fake.
 
-use crate::check::Problem;
-use crate::tools;
+use crate::engine::check::{CommandLine, Problem};
+use crate::engine::{sudo, tools};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The sudo batch includes the time the user takes to type the password.
+const SUDO_BATCH_TIMEOUT: Duration = Duration::from_secs(300);
+const SH: &str = "/bin/sh";
 const SUDO: &str = "/usr/bin/sudo";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,8 +62,9 @@ impl CmdOutput {
 pub enum Sudo {
     /// zaza itself runs as root: run directly.
     Root,
-    /// The user authenticated at zaza's prompt: run via `sudo -n`.
-    Granted,
+    /// The user authenticated at zaza's prompt and the checks' sudo commands ran in one
+    /// sudo call; their output, keyed by command line (`/usr/bin/sudo -V`).
+    Granted(BTreeMap<String, CmdOutput>),
     /// Not available; the reason becomes the skip message.
     Unavailable(String),
 }
@@ -196,33 +200,49 @@ impl Ctx {
         Ok(out)
     }
 
-    /// Runs a command as root. Skip when sudo is unavailable.
+    /// Runs a command as root. As root, runs it directly; after the sudo prompt, returns the
+    /// output recorded by the batch, so the command must be in the check's `sudo_commands`.
+    /// Skip when sudo is unavailable. In the batch, stderr is merged into stdout.
     pub fn run_sudo(&self, program: &str, args: &[&str]) -> Result<CmdOutput, Problem> {
         match &self.sudo {
             Sudo::Root => self.run(program, args),
-            Sudo::Granted => {
-                let mut full = vec!["-n", program];
-                full.extend_from_slice(args);
-                self.run(SUDO, &full)
+            Sudo::Granted(outputs) => {
+                let line = command_line(program, args);
+                outputs.get(&line).cloned().ok_or_else(|| {
+                    Problem::error(format!(
+                        "`{line}` is missing from the check's sudo_commands"
+                    ))
+                })
             }
             Sudo::Unavailable(reason) => Err(Problem::skip(format!("needs sudo: {reason}"))),
         }
     }
 
-    /// Asks the user for their sudo password via `sudo -v` (sudo prompts on the terminal
-    /// itself; zaza never sees the password). Returns whether it succeeded.
-    pub fn sudo_prompt(&self, prompt: &str) -> bool {
-        match &self.backend {
-            Backend::System => Command::new(SUDO)
-                .args(["-v", "-p", prompt])
-                .stdin(Stdio::inherit())
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false),
-            Backend::Fake(f) => f.sudo_prompt_succeeds,
-        }
+    /// Runs `commands` as root in one sudo call; sudo prompts on the terminal itself, so
+    /// zaza never sees the password. Returns their outputs in order, or why it failed.
+    pub fn sudo_batch(
+        &self,
+        prompt: &str,
+        commands: &[CommandLine],
+    ) -> Result<Vec<CmdOutput>, String> {
+        let start = Instant::now();
+        let result = match &self.backend {
+            Backend::System => run_sudo_batch(prompt, commands),
+            Backend::Fake(f) if f.sudo_prompt_succeeds => commands
+                .iter()
+                .map(|c| {
+                    let (program, args) = c.split_first().ok_or("empty sudo command")?;
+                    f.command(program, args).map_err(|e| e.to_string())
+                })
+                .collect(),
+            Backend::Fake(_) => Err(sudo::AUTH_FAILED.into()),
+        };
+        self.debug(format!(
+            "ran {} command(s) in one sudo call ({} ms)",
+            commands.len(),
+            start.elapsed().as_millis()
+        ));
+        result
     }
 
     /// Drops any cached sudo credentials (`sudo -k`).
@@ -444,26 +464,56 @@ fn run_system(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOutp
         }
     }
     let name = program.rsplit('/').next().unwrap_or(program);
+    run_child(cmd, name, timeout)
+}
+
+/// Runs `commands` as root in one `sudo /bin/sh -c <script>`: the only place zaza uses a
+/// shell. The script is built from the checks' constant command lines (`sudo::batch_script`).
+/// The terminal stays attached to stdin and stderr so sudo can prompt and report errors.
+fn run_sudo_batch(prompt: &str, commands: &[CommandLine]) -> Result<Vec<CmdOutput>, String> {
+    let marker = sudo::new_marker();
+    let mut cmd = Command::new(SUDO);
+    cmd.args(["-p", prompt, "--", SH, "-c"])
+        .arg(sudo::batch_script(&marker, commands))
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    for keep in ["HOME", "USER", "LOGNAME", "TERM"] {
+        if let Some(v) = std::env::var_os(keep) {
+            cmd.env(keep, v);
+        }
+    }
+    let out = run_child(cmd, "sudo", SUDO_BATCH_TIMEOUT).map_err(|e| e.to_string())?;
+    match sudo::parse_batch(&marker, commands.len(), &out.stdout) {
+        Some(outputs) => Ok(outputs),
+        None if out.code != 0 => Err(sudo::AUTH_FAILED.into()),
+        None => Err("unexpected output from the sudo call".into()),
+    }
+}
+
+/// Waits for `cmd` with a timeout, collecting the piped streams (an inherited stream reads
+/// as empty).
+fn run_child(mut cmd: Command, name: &str, timeout: Duration) -> Result<CmdOutput, Problem> {
     let mut child = cmd
         .spawn()
         .map_err(|e| Problem::error(format!("cannot run {name}: {e}")))?;
 
     // Read both pipes on threads so a chatty command cannot block on a full pipe.
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(Problem::error(format!("cannot read the output of {name}")));
+    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        })
     };
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
+    let out_reader = read_all(child.stdout.take().map(|p| Box::new(p) as _));
+    let err_reader = read_all(child.stderr.take().map(|p| Box::new(p) as _));
 
     let deadline = Instant::now() + timeout;
     let status = loop {

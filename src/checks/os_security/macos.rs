@@ -1,7 +1,7 @@
 //! macOS OS Security checks. Every command here was verified to work without sudo.
 
-use crate::check::{Category, Check, Outcome, Problem, Status, worst};
-use crate::ctx::{Ctx, unexpected};
+use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
+use crate::engine::ctx::{Ctx, unexpected};
 use std::time::Duration;
 
 const SW_VERS: &str = "/usr/bin/sw_vers";
@@ -40,7 +40,7 @@ pub static CHECKS: &[Check] = &[
         fix: "System Settings → General → Software Update: install pending updates and upgrade \
               to the latest macOS.",
         gates: &[Status::Fail, Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: version,
     },
     Check {
@@ -51,7 +51,7 @@ pub static CHECKS: &[Check] = &[
                     updates are on.",
         fix: "System Settings → General → Software Update → Automatic Updates: turn everything on.",
         gates: &[Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: auto_updates,
     },
     Check {
@@ -63,7 +63,7 @@ pub static CHECKS: &[Check] = &[
         fix: "Re-enable the protection that is off. SIP, the signed system volume and Secure Boot \
               are changed from macOS Recovery; Gatekeeper with `sudo spctl --global-enable`.",
         gates: &[Status::Fail],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: default_security,
     },
     Check {
@@ -74,7 +74,7 @@ pub static CHECKS: &[Check] = &[
                     including credentials and source code.",
         fix: "System Settings → Privacy & Security → FileVault: turn on.",
         gates: &[Status::Fail, Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: disk_encryption,
     },
     Check {
@@ -85,7 +85,7 @@ pub static CHECKS: &[Check] = &[
                     servers and local AI model servers; Stealth Mode hides the Mac from scans.",
         fix: "System Settings → Network → Firewall: turn on, and enable Stealth Mode in Options.",
         gates: &[Status::Fail, Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: firewall,
     },
     Check {
@@ -97,7 +97,7 @@ pub static CHECKS: &[Check] = &[
         fix: "System Settings → Users & Groups: turn off automatic login. System Settings → Lock \
               Screen: require a password immediately (at most 5 minutes) after sleep or screen saver.",
         gates: &[Status::Fail, Status::Warn],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: login,
     },
     Check {
@@ -107,7 +107,7 @@ pub static CHECKS: &[Check] = &[
         rationale: "AirDrop open to everyone lets strangers nearby send files to your Mac.",
         fix: "Control Centre → AirDrop: choose Contacts Only or turn it off.",
         gates: &[Status::Fail],
-        needs_sudo: false,
+        sudo_commands: &[],
         run: airdrop,
     },
 ];
@@ -140,7 +140,7 @@ fn version(ctx: &Ctx) -> Result<Outcome, Problem> {
         None => Outcome::info(format!(
             "macOS {raw} is newer than this zaza knows (latest known: {latest})"
         )),
-        Some(0) => Outcome::pass(format!("macOS {raw} is the latest major version")),
+        Some(0) => Outcome::pass(format!("macOS {raw} is on latest major")),
         Some(1) => Outcome::warn(format!(
             "macOS {raw} is one major version behind ({latest})"
         )),
@@ -158,6 +158,10 @@ fn version(ctx: &Ctx) -> Result<Outcome, Problem> {
         Err(Problem::Skip(m)) | Err(Problem::Error { message: m, .. }) => {
             parts.push(Outcome::info(format!("could not check for updates: {m}")))
         }
+    }
+    // Latest major and nothing pending: one message instead of two joined passes.
+    if parts.iter().all(|p| p.status == Status::Pass) {
+        return Ok(Outcome::pass(format!("macOS {raw} is up to date")));
     }
     Ok(worst(parts))
 }

@@ -47,7 +47,7 @@ Colours use `anstyle`. Fail and Warn lines show the fix underneath.
 ## Running as root and sudo
 
 - zaza run as root: amber `WARN` on stderr, then continue; sudo checks run directly.
-- Checks that need sudo (0.1.0: only the sudo timeout) run after all other checks. If stdin and stderr are a terminal and `--no-sudo` is not set, zaza says which checks need sudo and runs `sudo -v`: sudo prompts for the password itself, zaza never sees it. Then `sudo -n <cmd>` per check, then `sudo -k`. Declined, failed or no terminal: those checks are Skip, the rest continues.
+- Sudo is asked for once, before any check runs. If stdin and stderr are a terminal and `--no-sudo` is not set, zaza says which checks need sudo and runs all their commands in one `sudo /bin/sh -c <script>` call: sudo prompts for the password itself, zaza never sees it. Each command's output is cut out by random markers and handed to its check; then `sudo -k`. No `sudo -v` + `sudo -n`, which fails when `timestamp_timeout=0`. Ctrl-C at the prompt quits; failed or no terminal: those checks are Skip, the rest continues.
 - The `shell.sudo-session` check runs before the prompt, so it sees the user's own state.
 
 ## Check catalogue (0.1.0)
@@ -86,7 +86,7 @@ All commands were verified on macOS 27.2 (Apple silicon) to work without sudo un
 
 ## External tools and `--install`
 
-`tools.rs` lists every tool with its absolute path and how to get it. A missing tool makes the check Skip with that hint; `--install` / `--init` print the list and install nothing. Every tool used in 0.1.0 ships with macOS.
+`engine/tools.rs` lists every tool with its absolute path and how to get it. A missing tool makes the check Skip with that hint; `--install` / `--init` print the list and install nothing. Every tool used in 0.1.0 ships with macOS.
 
 ## `--list-permissions`
 
@@ -97,15 +97,18 @@ Reads the user and system TCC databases with `/usr/bin/sqlite3 -readonly` and li
 ```
 src/
   main.rs                parse args, print the banner (colour only), call zaza::run
-  banner.rs              the logo with its sunset gradient
   lib.rs                 actions, scan engine (parallel), --fail-on
   cli.rs                 clap definitions
-  check.rs               Check, Status, Outcome, Problem
-  ctx.rs                 the only code that touches the machine; Ctx::fake() for tests
-  sudo.rs                root detection, sudo prompt
-  tools.rs               external tools, install hints
-  report.rs              text and JSON output
   permissions.rs         --list-permissions
+  engine/                running checks against the machine
+    check.rs             Check, Status, Outcome, Problem
+    ctx.rs               the only code that touches the machine; Ctx::fake() for tests
+    sudo.rs              root detection, the one sudo call
+    tools.rs             external tools, install hints
+  output/                what the user sees
+    banner.rs            the logo with its sunset gradient
+    progress.rs          "running checks..." line while the scan runs
+    report.rs            text and JSON output
   checks/
     mod.rs               registry
     os_security/{mod.rs, macos.rs}
