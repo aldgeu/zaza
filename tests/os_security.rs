@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use zaza::check::Status;
-use zaza::ctx::{Ctx, Os};
+use zaza::engine::check::Status;
+use zaza::engine::ctx::{Ctx, Os};
 
 const SW_VERS: &str = "/usr/bin/sw_vers -productVersion";
 const SU_LIST: &str = "/usr/sbin/softwareupdate --list";
@@ -62,6 +62,7 @@ fn version_latest_without_updates_passes() {
         &version_ctx(&latest("2.1"), "softwareupdate_list_none"),
     );
     assert_status(&o, Status::Pass);
+    assert_eq!(o.detail, format!("macOS {} is up to date", latest("2.1")));
 }
 
 #[test]
@@ -277,7 +278,7 @@ fn default_security_unknown_output_is_error_but_failures_still_win() {
 
 // ---- os.disk-encryption -----------------------------------------------------------------
 
-fn filevault(stdout: &str) -> zaza::check::Outcome {
+fn filevault(stdout: &str) -> zaza::engine::check::Outcome {
     run(
         "os.disk-encryption",
         &mac().with_command("/usr/bin/fdesetup status", 0, stdout, ""),
@@ -299,7 +300,7 @@ fn filevault_states() {
 
 const FW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
 
-fn firewall(global: &str, stealth: &str) -> zaza::check::Outcome {
+fn firewall(global: &str, stealth: &str) -> zaza::engine::check::Outcome {
     let ctx = mac()
         .with_command(&format!("{FW} --getglobalstate"), 0, global, "")
         .with_command(&format!("{FW} --getstealthmode"), 0, stealth, "");
@@ -325,7 +326,7 @@ fn firewall_states() {
 
 const LOGINWINDOW: &str = "/Library/Preferences/com.apple.loginwindow";
 
-fn login(auto_login: bool, screen_lock: &str) -> zaza::check::Outcome {
+fn login(auto_login: bool, screen_lock: &str) -> zaza::engine::check::Outcome {
     let ctx = mac().with_command(
         "/usr/sbin/sysadminctl -screenLock status",
         0,
@@ -388,4 +389,180 @@ fn missing_tool_is_skip_with_hint() {
     let o = run("os.disk-encryption", &mac());
     assert_status(&o, Status::Skip);
     assert!(o.detail.contains("ships with macOS"), "{}", o.detail);
+}
+
+// ---- os.sharing -------------------------------------------------------------------------
+
+const LAUNCHD_JOBS: [&str; 4] = [
+    "com.openssh.sshd",
+    "com.apple.screensharing",
+    "com.apple.smbd",
+    "com.apple.AEServer",
+];
+const MEDIA: &str = "com.apple.amp.mediasharingd";
+
+/// A Mac with every sharing service off, as recorded on macOS 27.2.
+fn sharing_off() -> Ctx {
+    let mut ctx = mac();
+    for job in LAUNCHD_JOBS {
+        ctx = ctx.with_command(
+            &format!("/bin/launchctl print system/{job}"),
+            113,
+            &format!("Could not find service \"{job}\" in domain for system\n"),
+            "",
+        );
+    }
+    // Recorded: the preference file does not exist until Internet Sharing was used once.
+    ctx = ctx.with_command(
+        "/usr/bin/defaults read /Library/Preferences/SystemConfiguration/com.apple.nat NAT",
+        1,
+        "",
+        "Error: Domain '/Library/Preferences/SystemConfiguration/com.apple.nat' not found.\n",
+    );
+    ctx = defaults(ctx, MEDIA, "home-sharing-enabled", "0");
+    ctx = defaults(ctx, MEDIA, "public-sharing-enabled", "0");
+    ctx.with_command(
+        "/usr/sbin/cupsctl",
+        0,
+        "_share_printers=0\n_remote_admin=0\n",
+        "",
+    )
+    .with_command(
+        "/usr/bin/defaults -currentHost read com.apple.Bluetooth PrefKeyServicesEnabled",
+        1,
+        "",
+        "Error: Domain 'com.apple.Bluetooth' not found.\n",
+    )
+    .with_command(
+        "/usr/bin/AssetCacheManagerUtil status",
+        0,
+        "Content caching status:\n    Activated: false\n    Active: false\n",
+        "",
+    )
+    .with_command(
+        "/usr/bin/defaults -currentHost read com.apple.controlcenter AirplayRecieverEnabled",
+        0,
+        "0\n",
+        "",
+    )
+}
+
+#[test]
+fn sharing_all_off_passes() {
+    let o = run("os.sharing", &sharing_off());
+    assert_status(&o, Status::Pass);
+    assert_eq!(o.detail, "all sharing services are off");
+}
+
+#[test]
+fn sharing_service_on_fails() {
+    let ctx = sharing_off()
+        .with_command(
+            "/bin/launchctl print system/com.openssh.sshd",
+            0,
+            "system/com.openssh.sshd = {\n",
+            "",
+        )
+        .with_command("/usr/sbin/cupsctl", 0, "_share_printers=1\n", "");
+    let o = run("os.sharing", &ctx);
+    assert_status(&o, Status::Fail);
+    assert_eq!(o.detail, "Remote Login (SSH) is on; Printer Sharing is on");
+}
+
+#[test]
+fn remote_management_and_internet_sharing_fail() {
+    let ctx = sharing_off()
+        .with_file(
+            "/Library/Application Support/Apple/Remote Desktop/RemoteManagement.launchd",
+            "enabled\n",
+        )
+        .with_command(
+            "/usr/bin/defaults read /Library/Preferences/SystemConfiguration/com.apple.nat NAT",
+            0,
+            "{\n    Enabled = 1;\n}\n",
+            "",
+        );
+    let o = run("os.sharing", &ctx);
+    assert_status(&o, Status::Fail);
+    assert_eq!(o.detail, "Remote Management is on; Internet Sharing is on");
+}
+
+#[test]
+fn airplay_receiver_on_only_warns() {
+    let ctx = sharing_off().with_command(
+        "/usr/bin/defaults -currentHost read com.apple.controlcenter AirplayRecieverEnabled",
+        0,
+        "1\n",
+        "",
+    );
+    let o = run("os.sharing", &ctx);
+    assert_status(&o, Status::Warn);
+    assert_eq!(o.detail, "AirPlay Receiver is on");
+}
+
+#[test]
+fn airplay_receiver_default_is_on() {
+    let ctx = sharing_off()
+        .with_command(
+            "/usr/bin/defaults -currentHost read com.apple.controlcenter AirplayRecieverEnabled",
+            1,
+            "",
+            "The domain/default pair of (com.apple.controlcenter, AirplayRecieverEnabled) does not exist\n",
+        )
+        .with_command(
+            "/usr/bin/defaults -currentHost read com.apple.controlcenter AirplayReceiverEnabled",
+            1,
+            "",
+            "The domain/default pair of (com.apple.controlcenter, AirplayReceiverEnabled) does not exist\n",
+        );
+    let o = run("os.sharing", &ctx);
+    assert_status(&o, Status::Warn);
+    assert!(o.detail.contains("macOS default"), "{}", o.detail);
+}
+
+// ---- os.privacy-permissions -------------------------------------------------------------
+
+const SQLITE: &str = "/usr/bin/sqlite3 -readonly -separator |";
+const QUERY: &str = "SELECT client, service, auth_value FROM access WHERE auth_value > 0;";
+
+#[test]
+fn privacy_permissions_are_counted_per_app() {
+    let ctx = mac()
+        .with_command(
+            &format!(
+                "{SQLITE} /home/test/Library/Application Support/com.apple.TCC/TCC.db {QUERY}"
+            ),
+            0,
+            "com.example.editor|kTCCServiceMicrophone|2\n",
+            "",
+        )
+        .with_command(
+            &format!("{SQLITE} /Library/Application Support/com.apple.TCC/TCC.db {QUERY}"),
+            0,
+            "com.example.terminal|kTCCServiceSystemPolicyAllFiles|2\n\
+             com.example.editor|kTCCServiceSystemPolicyAllFiles|2\n\
+             com.example.terminal|kTCCServiceAccessibility|2\n\
+             com.example.recorder|kTCCServiceScreenCapture|3\n",
+            "",
+        );
+    let o = run("os.privacy-permissions", &ctx);
+    assert_status(&o, Status::Info);
+    assert_eq!(
+        o.detail,
+        "apps per permission: Full Disk Access 2, Accessibility 1, Screen Recording 1, \
+         Input Monitoring 0, Automation 0, Developer Tools 0, Camera 0, Microphone 1"
+    );
+}
+
+#[test]
+fn privacy_permissions_without_full_disk_access_skip() {
+    let ctx = mac().with_command(
+        &format!("{SQLITE} /home/test/Library/Application Support/com.apple.TCC/TCC.db {QUERY}"),
+        14,
+        "",
+        "Error: unable to open database file\n",
+    );
+    let o = run("os.privacy-permissions", &ctx);
+    assert_status(&o, Status::Skip);
+    assert!(o.detail.contains("Full Disk Access"), "{}", o.detail);
 }

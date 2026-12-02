@@ -5,10 +5,10 @@
 
 mod common;
 
-use zaza::check::{Outcome, Status};
 use zaza::cli::FailOn;
-use zaza::ctx::{Ctx, Os};
-use zaza::report::CheckResult;
+use zaza::engine::check::{Outcome, Status};
+use zaza::engine::ctx::{Ctx, Os};
+use zaza::output::report::CheckResult;
 
 const SUDO_V: &str = "Authentication timestamp timeout: 0.0 minutes\n";
 
@@ -23,7 +23,7 @@ fn linux() -> Ctx {
             "",
             "sudo: a password is required\n",
         )
-        .with_command("/usr/bin/sudo -n /usr/bin/sudo -V", 0, SUDO_V, "")
+        .with_command("/usr/bin/sudo -V", 0, SUDO_V, "")
 }
 
 fn status_of(results: &[CheckResult], id: &str) -> Outcome {
@@ -121,4 +121,60 @@ fn fail_on_thresholds() {
     );
     assert!(zaza::fails(&error, FailOn::Warn));
     assert!(zaza::fails(&fail, FailOn::Fail));
+}
+
+// ---- the sudo batch ---------------------------------------------------------------------
+
+const MARKER: &str = "ZAZA-0123456789abcdef";
+
+#[test]
+fn sudo_batch_output_is_split_per_command() {
+    let stdout = format!(
+        "{MARKER} 0 begin\nfirst\nline two\n\n{MARKER} 0 end 0\n\
+         {MARKER} 1 begin\nno newline\n{MARKER} 1 end 3\n"
+    );
+    let outputs = zaza::engine::sudo::parse_batch(MARKER, 2, &stdout).unwrap();
+    assert_eq!(outputs[0].stdout, "first\nline two\n");
+    assert_eq!(outputs[0].code, 0);
+    assert_eq!(outputs[1].stdout, "no newline");
+    assert_eq!(outputs[1].code, 3);
+}
+
+#[test]
+fn sudo_batch_without_markers_is_rejected() {
+    // sudo failed before the script ran, or output from a different marker.
+    assert!(zaza::engine::sudo::parse_batch(MARKER, 1, "").is_none());
+    let other = "ZAZA-ffffffffffffffff 0 begin\nx\n\nZAZA-ffffffffffffffff 0 end 0\n";
+    assert!(zaza::engine::sudo::parse_batch(MARKER, 1, other).is_none());
+    let cut = format!("{MARKER} 0 begin\npartial");
+    assert!(zaza::engine::sudo::parse_batch(MARKER, 1, &cut).is_none());
+}
+
+#[test]
+fn sudo_batch_script_runs_each_command_verbatim() {
+    // Runs the script with a plain /bin/sh (no sudo) to check quoting and exit codes.
+    let commands: &[&[&str]] = &[
+        &["/bin/sh", "-c", "echo \"it's $0\"; echo err >&2", "a b"],
+        &["/bin/sh", "-c", "exit 3"],
+    ];
+    let marker = zaza::engine::sudo::new_marker();
+    let script = zaza::engine::sudo::batch_script(&marker, commands);
+    let out = std::process::Command::new("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let outputs = zaza::engine::sudo::parse_batch(&marker, commands.len(), &stdout).unwrap();
+    assert_eq!(outputs[0].stdout, "it's a b\nerr\n");
+    assert_eq!(outputs[0].code, 0);
+    assert_eq!(outputs[1].stdout, "");
+    assert_eq!(outputs[1].code, 3);
+}
+
+#[test]
+fn sudo_markers_differ_per_run() {
+    assert_ne!(
+        zaza::engine::sudo::new_marker(),
+        zaza::engine::sudo::new_marker()
+    );
 }

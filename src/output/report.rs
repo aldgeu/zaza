@@ -1,7 +1,7 @@
 //! Turns check results into the coloured terminal report and the JSON file.
 
-use crate::check::{Check, Outcome, Status};
 use crate::cli::ColorChoice;
+use crate::engine::check::{Check, Outcome, Status};
 use anstyle::{AnsiColor, Style};
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};

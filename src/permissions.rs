@@ -1,6 +1,6 @@
 //! `--list-permissions`: which apps hold Privacy & Security (TCC) permissions. Read-only.
 
-use crate::ctx::{Ctx, Os};
+use crate::engine::ctx::{Ctx, Os};
 use std::collections::BTreeMap;
 
 const SQLITE3: &str = "/usr/bin/sqlite3";
@@ -8,8 +8,10 @@ const SYSTEM_DB: &str = "/Library/Application Support/com.apple.TCC/TCC.db";
 const USER_DB: &str = "Library/Application Support/com.apple.TCC/TCC.db";
 const QUERY: &str = "SELECT client, service, auth_value FROM access WHERE auth_value > 0;";
 
-/// Returns the report text, or an explanation of why it could not be read.
-pub fn list(ctx: &Ctx) -> Result<String, String> {
+/// Granted permissions per app (bundle id or path), each a readable label such as
+/// "Full Disk Access" or "Camera (limited)". Without Full Disk Access for the terminal the
+/// databases cannot be read and the error explains where to grant it.
+pub fn grants(ctx: &Ctx) -> Result<BTreeMap<String, Vec<String>>, String> {
     if *ctx.os() != Os::Macos {
         return Err("--list-permissions is macOS only".into());
     }
@@ -24,10 +26,11 @@ pub fn list(ctx: &Ctx) -> Result<String, String> {
             .map_err(|p| p.to_string())?;
         if out.code != 0 {
             return Err(format!(
-                "Cannot read the privacy database ({db}).\n\
+                "Cannot read the privacy database ({}).\n\
                  macOS protects it: give your terminal app Full Disk Access in\n\
                  System Settings → Privacy & Security → Full Disk Access, then run this again.\n\
-                 zaza only reads the database; it never changes permissions."
+                 zaza only reads the database; it never changes permissions.",
+                ctx.tilde(std::path::Path::new(&db))
             ));
         }
         for line in out.stdout.lines() {
@@ -46,7 +49,12 @@ pub fn list(ctx: &Ctx) -> Result<String, String> {
             }
         }
     }
+    Ok(apps)
+}
 
+/// Returns the report text, or an explanation of why it could not be read.
+pub fn list(ctx: &Ctx) -> Result<String, String> {
+    let apps = grants(ctx)?;
     let (apple, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|(c, _)| is_apple(c));
     let mut text = String::from(
         "Apps with Privacy & Security permissions (read-only; zaza changes nothing)\n",

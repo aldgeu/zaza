@@ -1,7 +1,12 @@
-# Latest macOS major version known to this zaza release. Bump it with every
-# release; an environment variable of the same name overrides it at build time.
+# Latest major versions known to this zaza release. Bump them with every release
+# (check https://registry.npmjs.org/<package> dist-tags for the JS tools; Yarn's is
+# @yarnpkg/cli-dist). An environment variable of the same name overrides each at build time.
 [env]
 ZAZA_LATEST_MACOS_MAJOR = "27"
+ZAZA_LATEST_NPM_MAJOR = "12"
+ZAZA_LATEST_PNPM_MAJOR = "12"
+ZAZA_LATEST_YARN_MAJOR = "4"
+ZAZA_LATEST_BUN_MAJOR = "1"
 
 # Local shortcuts (the `npm run` equivalent). Chained tasks live in the Makefile.
 [alias]

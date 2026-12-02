@@ -43,8 +43,28 @@ pub const TOOLS: &[Tool] = &[
     macos("/usr/bin/dscl", "login shell"),
     macos(
         "/usr/bin/sqlite3",
-        "--list-permissions (reads the privacy database)",
+        "privacy permissions (reads the privacy database)",
     ),
+    macos("/usr/sbin/netstat", "listening ports, Docker API port"),
+    macos(
+        "/usr/sbin/lsof",
+        "names of processes behind listening ports",
+    ),
+    macos(
+        "/bin/launchctl",
+        "sharing services (SSH, Screen and File Sharing)",
+    ),
+    macos("/usr/sbin/cupsctl", "Printer Sharing"),
+    macos("/usr/bin/AssetCacheManagerUtil", "Content Caching"),
+    macos(
+        "/usr/bin/xcode-select",
+        "whether /usr/bin/git can run (Command Line Tools)",
+    ),
+    Tool {
+        path: "/usr/bin/git",
+        used_for: "git credential helpers (Homebrew git is used when installed)",
+        install: Install::OsBuiltIn,
+    },
     Tool {
         path: "/usr/bin/sudo",
         used_for: "sudo session and timeout",

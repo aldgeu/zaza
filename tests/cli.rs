@@ -129,10 +129,32 @@ fn every_check_id_is_unique_and_namespaced() {
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), n, "duplicate check ids");
-    assert!(
-        ids.iter()
-            .all(|id| id.starts_with("os.") || id.starts_with("shell.") || id.starts_with("ai."))
-    );
+}
+
+#[test]
+fn every_check_id_prefix_matches_its_section() {
+    use zaza::engine::check::Category;
+    for c in zaza::checks::all() {
+        let prefix = match c.category {
+            Category::OsSecurity => "os.",
+            Category::ShellSecurity => "shell.",
+            Category::NetworkSecurity => "net.",
+            Category::GitSecurity => "git.",
+            Category::GitLocalSecurity => "git-local.",
+            Category::BrewSecurity => "brew.",
+            Category::NodeSecurity => "node.",
+            Category::DockerSecurity => "docker.",
+            Category::AwsSecurity => "aws.",
+            Category::ClaudeCodeSecurity => "claude-code.",
+            Category::CodexSecurity => "codex.",
+            Category::SecurityTooling => "tooling.",
+        };
+        assert!(
+            c.id.starts_with(prefix),
+            "{} should start with {prefix}",
+            c.id
+        );
+    }
 }
 
 #[test]

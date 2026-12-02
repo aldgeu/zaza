@@ -3,7 +3,7 @@
 // Helpers outside #[test] fns fail by panicking too; clippy.toml only covers #[test] fns.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use zaza::banner::render;
+use zaza::output::banner::render;
 
 /// Drops `ESC [ ... m` sequences.
 fn strip_ansi(s: &str) -> String {

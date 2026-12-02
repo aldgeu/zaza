@@ -16,6 +16,9 @@ ignore = []
 # Permissive licenses compatible with zaza's MIT license. Add one only after review.
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
 confidence-threshold = 0.93
+# Reviewed per crate. foldhash: Zlib (OSI, permissive, no attribution in binaries);
+# hashbrown's default hasher, pulled in by yaml-rust2 -> hashlink -> hashbrown.
+exceptions = [{ allow = ["Zlib"], crate = "foldhash" }]
 
 [bans]
 multiple-versions = "warn"

@@ -1,14 +1,17 @@
 //! The only code that touches the machine. Checks call these helpers; tests swap in a fake.
 
-use crate::check::Problem;
-use crate::tools;
+use crate::engine::check::{CommandLine, Problem};
+use crate::engine::{sudo, tools};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The sudo batch includes the time the user takes to type the password.
+const SUDO_BATCH_TIMEOUT: Duration = Duration::from_secs(300);
+const SH: &str = "/bin/sh";
 const SUDO: &str = "/usr/bin/sudo";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,8 +62,9 @@ impl CmdOutput {
 pub enum Sudo {
     /// zaza itself runs as root: run directly.
     Root,
-    /// The user authenticated at zaza's prompt: run via `sudo -n`.
-    Granted,
+    /// The user authenticated at zaza's prompt and the checks' sudo commands ran in one
+    /// sudo call; their output, keyed by command line (`/usr/bin/sudo -V`).
+    Granted(BTreeMap<String, CmdOutput>),
     /// Not available; the reason becomes the skip message.
     Unavailable(String),
 }
@@ -153,6 +157,20 @@ impl Ctx {
         }
     }
 
+    /// Every environment variable with a non-empty value, sorted by name. Checks must only
+    /// report names, never values.
+    pub fn env_vars(&self) -> Vec<(String, String)> {
+        let mut vars: Vec<(String, String)> = match &self.backend {
+            Backend::System => std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
+            Backend::Fake(f) => f.env.clone().into_iter().collect(),
+        };
+        vars.retain(|(_, v)| !v.is_empty());
+        vars.sort();
+        vars
+    }
+
     // ---- commands -------------------------------------------------------------------
 
     /// Runs `program` (absolute path) with fixed `args`, no shell, `LANG=C`, default timeout.
@@ -196,33 +214,49 @@ impl Ctx {
         Ok(out)
     }
 
-    /// Runs a command as root. Skip when sudo is unavailable.
+    /// Runs a command as root. As root, runs it directly; after the sudo prompt, returns the
+    /// output recorded by the batch, so the command must be in the check's `sudo_commands`.
+    /// Skip when sudo is unavailable. In the batch, stderr is merged into stdout.
     pub fn run_sudo(&self, program: &str, args: &[&str]) -> Result<CmdOutput, Problem> {
         match &self.sudo {
             Sudo::Root => self.run(program, args),
-            Sudo::Granted => {
-                let mut full = vec!["-n", program];
-                full.extend_from_slice(args);
-                self.run(SUDO, &full)
+            Sudo::Granted(outputs) => {
+                let line = command_line(program, args);
+                outputs.get(&line).cloned().ok_or_else(|| {
+                    Problem::error(format!(
+                        "`{line}` is missing from the check's sudo_commands"
+                    ))
+                })
             }
             Sudo::Unavailable(reason) => Err(Problem::skip(format!("needs sudo: {reason}"))),
         }
     }
 
-    /// Asks the user for their sudo password via `sudo -v` (sudo prompts on the terminal
-    /// itself; zaza never sees the password). Returns whether it succeeded.
-    pub fn sudo_prompt(&self, prompt: &str) -> bool {
-        match &self.backend {
-            Backend::System => Command::new(SUDO)
-                .args(["-v", "-p", prompt])
-                .stdin(Stdio::inherit())
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false),
-            Backend::Fake(f) => f.sudo_prompt_succeeds,
-        }
+    /// Runs `commands` as root in one sudo call; sudo prompts on the terminal itself, so
+    /// zaza never sees the password. Returns their outputs in order, or why it failed.
+    pub fn sudo_batch(
+        &self,
+        prompt: &str,
+        commands: &[CommandLine],
+    ) -> Result<Vec<CmdOutput>, String> {
+        let start = Instant::now();
+        let result = match &self.backend {
+            Backend::System => run_sudo_batch(prompt, commands),
+            Backend::Fake(f) if f.sudo_prompt_succeeds => commands
+                .iter()
+                .map(|c| {
+                    let (program, args) = c.split_first().ok_or("empty sudo command")?;
+                    f.command(program, args).map_err(|e| e.to_string())
+                })
+                .collect(),
+            Backend::Fake(_) => Err(sudo::AUTH_FAILED.into()),
+        };
+        self.debug(format!(
+            "ran {} command(s) in one sudo call ({} ms)",
+            commands.len(),
+            start.elapsed().as_millis()
+        ));
+        result
     }
 
     /// Drops any cached sudo credentials (`sudo -k`).
@@ -244,7 +278,27 @@ impl Ctx {
             return Ok(Some(out.stdout.trim().to_string()));
         }
         let text = out.text();
-        if text.contains("does not exist") || text.contains("Could not find") {
+        // "Domain … not found" when the preference file itself is missing.
+        if text.contains("does not exist")
+            || text.contains("Could not find")
+            || text.contains("not found")
+        {
+            return Ok(None);
+        }
+        Err(unexpected("/usr/bin/defaults", &out, "unexpected output"))
+    }
+
+    /// `defaults -currentHost read <domain> <key>`: per-machine (ByHost) preferences.
+    pub fn defaults_read_host(&self, domain: &str, key: &str) -> Result<Option<String>, Problem> {
+        let out = self.run("/usr/bin/defaults", &["-currentHost", "read", domain, key])?;
+        if out.code == 0 {
+            return Ok(Some(out.stdout.trim().to_string()));
+        }
+        let text = out.text();
+        if text.contains("does not exist")
+            || text.contains("Could not find")
+            || text.contains("not found")
+        {
             return Ok(None);
         }
         Err(unexpected("/usr/bin/defaults", &out, "unexpected output"))
@@ -256,7 +310,9 @@ impl Ctx {
         match &self.backend {
             Backend::System => path.exists(),
             Backend::Fake(f) => {
-                f.programs.iter().any(|p| p == path) || f.entries.contains_key(path)
+                f.programs.iter().any(|p| p == path)
+                    || f.entries.contains_key(path)
+                    || f.links.contains_key(path)
             }
         }
     }
@@ -305,6 +361,95 @@ impl Ctx {
                 .filter(|(p, e)| p.parent() == Some(dir) && matches!(e, Entry::File { .. }))
                 .map(|(p, _)| p.clone())
                 .collect()),
+        }
+    }
+
+    /// The first `max` bytes of a file; `None` when it does not exist. For files that may
+    /// hold secrets (SSH keys): only the start is read, so the secret part never is.
+    pub fn read_head(&self, path: &Path, max: usize) -> Result<Option<Vec<u8>>, Problem> {
+        match &self.backend {
+            Backend::System => {
+                let file = match std::fs::File::open(path) {
+                    Ok(f) => f,
+                    Err(e) => return io_problem(path, e),
+                };
+                let mut buf = Vec::with_capacity(max);
+                match file.take(max as u64).read_to_end(&mut buf) {
+                    Ok(_) => Ok(Some(buf)),
+                    Err(e) => io_problem(path, e),
+                }
+            }
+            Backend::Fake(f) => Ok(match f.entries.get(path) {
+                Some(Entry::File { contents, .. }) => {
+                    Some(contents.as_bytes().iter().take(max).copied().collect())
+                }
+                _ => None,
+            }),
+        }
+    }
+
+    /// Last modification time; `None` when the path does not exist.
+    pub fn modified(&self, path: &Path) -> Result<Option<SystemTime>, Problem> {
+        match &self.backend {
+            Backend::System => match std::fs::metadata(path).and_then(|m| m.modified()) {
+                Ok(t) => Ok(Some(t)),
+                Err(e) => io_problem(path, e),
+            },
+            Backend::Fake(f) => Ok(f.modified.get(path).copied()),
+        }
+    }
+
+    /// The current time (fixed on a fake machine).
+    pub fn now(&self) -> SystemTime {
+        match &self.backend {
+            Backend::System => SystemTime::now(),
+            Backend::Fake(f) => f.now,
+        }
+    }
+
+    /// `path` with every symlink resolved; `None` when it does not exist.
+    pub fn real_path(&self, path: &Path) -> Option<PathBuf> {
+        match &self.backend {
+            Backend::System => std::fs::canonicalize(path).ok(),
+            Backend::Fake(f) => {
+                let mut current = path.to_path_buf();
+                // A bounded walk, so a symlink loop in a test cannot hang.
+                for _ in 0..16 {
+                    match f.links.get(&current) {
+                        Some(target) => current = target.clone(),
+                        None => break,
+                    }
+                }
+                self.exists(&current).then_some(current)
+            }
+        }
+    }
+
+    /// Every `name` found in the directories of `$PATH`, then in `extra_dirs`, without
+    /// duplicates, in that order.
+    pub fn find_program(&self, name: &str, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
+        let path_var = self.env("PATH").unwrap_or_default();
+        let mut found: Vec<PathBuf> = Vec::new();
+        let dirs = path_var
+            .split(':')
+            .filter(|d| d.starts_with('/'))
+            .map(PathBuf::from)
+            .chain(extra_dirs.iter().cloned());
+        for dir in dirs {
+            let candidate = dir.join(name);
+            if !found.contains(&candidate) && self.exists(&candidate) {
+                found.push(candidate);
+            }
+        }
+        found
+    }
+
+    /// `path` for display: the home directory shown as `~`, so reports carry no user name.
+    pub fn tilde(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => path.display().to_string(),
         }
     }
 
@@ -367,6 +512,26 @@ impl Ctx {
 
     pub fn with_env(mut self, name: &str, value: &str) -> Self {
         self.fake_mut().env.insert(name.into(), value.into());
+        self
+    }
+
+    /// Sets a file's modification time (the file must be added separately).
+    pub fn with_modified(mut self, path: &str, time: SystemTime) -> Self {
+        self.fake_mut().modified.insert(PathBuf::from(path), time);
+        self
+    }
+
+    /// Sets the fake machine's clock.
+    pub fn with_now(mut self, time: SystemTime) -> Self {
+        self.fake_mut().now = time;
+        self
+    }
+
+    /// Adds a symlink `link` pointing to the absolute path `target`.
+    pub fn with_symlink(mut self, link: &str, target: &str) -> Self {
+        self.fake_mut()
+            .links
+            .insert(PathBuf::from(link), PathBuf::from(target));
         self
     }
 
@@ -438,32 +603,63 @@ fn run_system(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOutp
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for keep in ["HOME", "USER", "LOGNAME", "TMPDIR"] {
+    // XDG_CONFIG_HOME: git and other tools look for user config there.
+    for keep in ["HOME", "USER", "LOGNAME", "TMPDIR", "XDG_CONFIG_HOME"] {
         if let Some(v) = std::env::var_os(keep) {
             cmd.env(keep, v);
         }
     }
     let name = program.rsplit('/').next().unwrap_or(program);
+    run_child(cmd, name, timeout)
+}
+
+/// Runs `commands` as root in one `sudo /bin/sh -c <script>`: the only place zaza uses a
+/// shell. The script is built from the checks' constant command lines (`sudo::batch_script`).
+/// The terminal stays attached to stdin and stderr so sudo can prompt and report errors.
+fn run_sudo_batch(prompt: &str, commands: &[CommandLine]) -> Result<Vec<CmdOutput>, String> {
+    let marker = sudo::new_marker();
+    let mut cmd = Command::new(SUDO);
+    cmd.args(["-p", prompt, "--", SH, "-c"])
+        .arg(sudo::batch_script(&marker, commands))
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    for keep in ["HOME", "USER", "LOGNAME", "TERM"] {
+        if let Some(v) = std::env::var_os(keep) {
+            cmd.env(keep, v);
+        }
+    }
+    let out = run_child(cmd, "sudo", SUDO_BATCH_TIMEOUT).map_err(|e| e.to_string())?;
+    match sudo::parse_batch(&marker, commands.len(), &out.stdout) {
+        Some(outputs) => Ok(outputs),
+        None if out.code != 0 => Err(sudo::AUTH_FAILED.into()),
+        None => Err("unexpected output from the sudo call".into()),
+    }
+}
+
+/// Waits for `cmd` with a timeout, collecting the piped streams (an inherited stream reads
+/// as empty).
+fn run_child(mut cmd: Command, name: &str, timeout: Duration) -> Result<CmdOutput, Problem> {
     let mut child = cmd
         .spawn()
         .map_err(|e| Problem::error(format!("cannot run {name}: {e}")))?;
 
     // Read both pipes on threads so a chatty command cannot block on a full pipe.
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(Problem::error(format!("cannot read the output of {name}")));
+    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        })
     };
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
+    let out_reader = read_all(child.stdout.take().map(|p| Box::new(p) as _));
+    let err_reader = read_all(child.stderr.take().map(|p| Box::new(p) as _));
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -492,13 +688,31 @@ fn run_system(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOutp
 
 // ---- fake machine -------------------------------------------------------------------
 
-#[derive(Default)]
 struct Fake {
     programs: Vec<PathBuf>,
     commands: BTreeMap<String, CmdOutput>,
     entries: BTreeMap<PathBuf, Entry>,
+    links: BTreeMap<PathBuf, PathBuf>,
+    modified: BTreeMap<PathBuf, SystemTime>,
     env: BTreeMap<String, String>,
+    now: SystemTime,
     sudo_prompt_succeeds: bool,
+}
+
+impl Default for Fake {
+    fn default() -> Self {
+        Self {
+            programs: Vec::new(),
+            commands: BTreeMap::new(),
+            entries: BTreeMap::new(),
+            links: BTreeMap::new(),
+            modified: BTreeMap::new(),
+            env: BTreeMap::new(),
+            // 2026-12-01 00:00 UTC: a fixed clock keeps age-based checks deterministic.
+            now: SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_083_200),
+            sudo_prompt_succeeds: false,
+        }
+    }
 }
 
 impl Fake {
