@@ -1,0 +1,8 @@
+{
+  "auths": {
+    "https://index.docker.io/v1/": {},
+    "ghcr.io": {}
+  },
+  "credsStore": "desktop",
+  "currentContext": "desktop-linux"
+}

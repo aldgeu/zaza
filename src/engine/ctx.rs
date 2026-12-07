@@ -364,6 +364,32 @@ impl Ctx {
         }
     }
 
+    /// Directories directly inside `dir` (symlinks not followed), sorted; empty when `dir`
+    /// does not exist.
+    pub fn list_dirs(&self, dir: &Path) -> Result<Vec<PathBuf>, Problem> {
+        let mut dirs: Vec<PathBuf> = match &self.backend {
+            Backend::System => {
+                let entries = match std::fs::read_dir(dir) {
+                    Ok(e) => e,
+                    Err(e) => return io_problem::<()>(dir, e).map(|_| Vec::new()),
+                };
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+                    .map(|e| e.path())
+                    .collect()
+            }
+            Backend::Fake(f) => f
+                .entries
+                .iter()
+                .filter(|(p, e)| p.parent() == Some(dir) && matches!(e, Entry::Dir { .. }))
+                .map(|(p, _)| p.clone())
+                .collect(),
+        };
+        dirs.sort();
+        Ok(dirs)
+    }
+
     /// The first `max` bytes of a file; `None` when it does not exist. For files that may
     /// hold secrets (SSH keys): only the start is read, so the secret part never is.
     pub fn read_head(&self, path: &Path, max: usize) -> Result<Option<Vec<u8>>, Problem> {

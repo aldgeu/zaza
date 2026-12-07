@@ -101,7 +101,7 @@ fn macos_git_stub_is_not_run_without_command_line_tools() {
     assert!(o.detail.contains("xcode-select --install"), "{}", o.detail);
 }
 
-// ---- git-local.credential-store ---------------------------------------------------------
+// ---- git.local-credential-store ---------------------------------------------------------
 
 const PROJECT: &str = "/home/test/project";
 
@@ -119,7 +119,7 @@ fn local(repo_code: i32, repo_err: &str, stdout: &str) -> Ctx {
 #[test]
 fn local_store_fails_and_global_store_is_not_repeated() {
     let o = run(
-        "git-local.credential-store",
+        "git.local-credential-store",
         &local(
             0,
             "",
@@ -129,7 +129,7 @@ fn local_store_fails_and_global_store_is_not_repeated() {
     assert_status(&o, Status::Fail);
     assert_eq!(o.detail, "repository config: credential.helper=store");
     let o = run(
-        "git-local.credential-store",
+        "git.local-credential-store",
         &local(0, "", "global\tcredential.helper store\n"),
     );
     assert_status(&o, Status::Pass);
@@ -138,13 +138,13 @@ fn local_store_fails_and_global_store_is_not_repeated() {
 #[test]
 fn not_a_repository_or_foreign_owner_skips() {
     let o = run(
-        "git-local.credential-store",
+        "git.local-credential-store",
         &local(128, "fatal: not a git repository", ""),
     );
     assert_status(&o, Status::Skip);
     assert_eq!(o.detail, "not a git repository");
     let o = run(
-        "git-local.credential-store",
+        "git.local-credential-store",
         &local(128, "fatal: detected dubious ownership in repository", ""),
     );
     assert_status(&o, Status::Skip);

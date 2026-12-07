@@ -96,7 +96,7 @@ Additional macOS rows (`checks/os_security/macos/{sharing,privacy}.rs`):
 | `net.listening-ports` | `netstat -anv -p tcp` (all users' sockets and their process, no sudo) combined with `lsof +c 0 -nP -iTCP -sTCP:LISTEN -F cn` (full process names, own processes only) | Non-loopback listener of an app Warn; of a macOS daemon (`rapportd`, `ControlCenter`, …) Info; all on localhost Pass. **Gotcha:** on macOS 27, `netstat` started from an ad-hoc-signed binary (a local build) prints nothing at all; then only lsof's own-process view is used and the detail says so. |
 | `net.netrc` | `~/.netrc` (only the `password` keyword is counted) and its mode | Passwords in it or mode not 600 Fail; exists without passwords Info. |
 
-### Git/GitHub Security and Git Local Security (`checks/git/`)
+### Git/GitHub Security (`checks/git/`)
 
 | Id | Source | Result |
 |---|---|---|
@@ -104,7 +104,7 @@ Additional macOS rows (`checks/os_security/macos/{sharing,privacy}.rs`):
 | `git.hooks-path` | `core.hookspath` in system/global config | Not set Pass; set and private Info; folder missing or relative path Warn; writable by others Fail. |
 | `git.gh-token` | `gh auth status --json hosts` (`tokenSource`, `refreshable`; no `--show-token`) | Token not in the keyring (e.g. `oauth_token`: plain text in `hosts.yml`) Fail; `workflow` in its scopes Fail (fix: `gh auth refresh --remove-scopes workflow`); not refreshable (not expiring) Warn; not logged in Info; no gh Skip. Account names are not shown. |
 | `git.gh-telemetry` | `gh config list` (`telemetry=enabled\|disabled\|log`); `GH_TELEMETRY` / `DO_NOT_TRACK` in the environment | `enabled` Warn. |
-| `git-local.credential-store` | same as `git.credential-store` with `-C DIR`, local and worktree scopes | `store` Fail; not a repository or another owner's repository Skip. |
+| `git.local-credential-store` | same as `git.credential-store` with `-C DIR`, local and worktree scopes | `store` Fail; not a repository or another owner's repository Skip. |
 
 ### Brew Security (`checks/brew.rs`, macOS)
 
@@ -112,6 +112,13 @@ Additional macOS rows (`checks/os_security/macos/{sharing,privacy}.rs`):
 |---|---|---|
 | `brew.install` | `/opt/homebrew/bin/brew` or `/usr/local/bin/brew` exists (moved from Shell Security) | Info |
 | `brew.last-update` | newest modification time of `<repository>/.git/FETCH_HEAD` and `~/Library/Caches/Homebrew/api/{formula,cask}_names.txt` (`HOMEBREW_CACHE` respected); `brew` is never run | Older than 7 days Warn; no record Warn. |
+| `brew.prefix-writable` | mode of the prefix, `bin`, `sbin`, the repository and `Library/Taps` | Writable by every user (`o+w`) Fail. Group-writable is Homebrew's default (group `admin`) and passes. |
+| `brew.third-party-taps` | folders under `<repository>/Library/Taps/<owner>/`; owner `homebrew` is Homebrew's own | Third-party taps Info with a count only (tap names can be personal account names). |
+| `brew.cask-quarantine` | `HOMEBREW_CASK_OPTS` in the environment and the `brew.env` files | `--no-quarantine` Fail (newer Homebrew dropped the option, but older versions honour it). |
+| `brew.analytics` | `HOMEBREW_NO_ANALYTICS` (environment, `brew.env` files); `homebrew.analyticsdisabled` in `<repository>/.git/config` (written by `brew analytics off`) | On Warn. |
+| `brew.insecure-env` | `HOMEBREW_NO_VERIFY_ATTESTATIONS` (environment, `brew.env` files) | Set Warn. |
+
+`HOMEBREW_*` settings are read from the environment zaza runs in and from Homebrew's `brew.env` files: `/etc/homebrew/brew.env`, `<prefix>/etc/homebrew/brew.env`, and `$XDG_CONFIG_HOME/homebrew/brew.env` or `~/.homebrew/brew.env`. A setting in any of them is reported, whichever wins in Homebrew. Like Homebrew, `0`, `false`, `no`, `off`, `nil` and empty count as unset. zaza does not run `brew doctor`: its output is prose for humans, few of its warnings are about security, and running `brew` loads every tap's Ruby code.
 
 ### Node/JS Security (`checks/node/`)
 
@@ -133,14 +140,21 @@ Version without running the tool where possible: Homebrew's `Cellar/<tool>/<vers
 | `node.bun-version` | | below 1 Fail |
 | `node.bun-settings` | `~/.bunfig.toml` or `$XDG_CONFIG_HOME/.bunfig.toml`, `[install]`. `minimumReleaseAge` in **seconds**. | < 259200 or unset, `minimumReleaseAgeExcludes`, `ignoreScripts` not true Warn; no `[install.security] scanner` Info. |
 
-### Docker Security (`checks/docker.rs`, macOS)
+### Docker Security (`checks/docker/`, macOS)
 
-Skip when there is neither a docker CLI nor `~/.docker/daemon.json` (Docker Desktop's engine config).
+`network.rs`, `containers.rs`, `desktop.rs`. Skip when there is neither a docker CLI nor `~/.docker/daemon.json` (Docker Desktop's engine config). Docker Desktop runs the engine as root in a Linux VM; that cannot be changed, so the checks look at who can reach the engine and what containers get. Commands that need the engine: not running Info; socket refuses us (`permission denied`) Skip. No container or image names in details. `docker scout` is not used (it sends image data to Docker); Docker Content Trust is not checked (being retired).
 
 | Id | Source | Result |
 |---|---|---|
 | `docker.published-ports` | `"ip"` in `daemon.json`; `docker ps --format {{.Ports}}` | No `"ip": "127.0.0.1"` Warn; running containers published on `0.0.0.0`/`[::]` Fail (ports only, no container names); Docker not running Info. |
 | `docker.tcp-daemon` | `hosts` with `tcp://` and no `tls`/`tlsverify` in `daemon.json`; anything listening on port 2375 (same listener list as `net.listening-ports`) | Either Fail. |
+| `docker.socket-access` | mode of `~/.docker/run/docker.sock` and `/var/run/docker.sock` | Group- or world-writable Fail (every macOS user is in `staff`). No socket Skip. |
+| `docker.risky-containers` | `docker ps -q --no-trunc`, then `docker inspect <ids>`: `HostConfig.Privileged`, `NetworkMode`, `PidMode`, `CapAdd`, `Mounts` | Privileged or Docker socket mounted Fail; host network, host PID namespace, added capabilities, bind mount of `/`, `/Users` or the home folder Warn. One detail lists every reason with a count. |
+| `docker.root-containers` | `Config.User` from the same inspect (empty, `root`, `0`) | Running as root Info with a count (most images do; Warn would fire everywhere). |
+| `docker.old-images` | `docker image ls -q --no-trunc`, then `docker image inspect <ids>` (`Created`) | Images older than 90 days Warn with a count, how many a running container uses, and `docker image prune -a --filter until=2160h`. Dates before 2000 (reproducible builds use 1970) are ignored. |
+| `docker.desktop-version` | `defaults read /Applications/Docker.app/Contents/Info CFBundleShortVersionString` | Below `ZAZA_DOCKER_DESKTOP_MIN` Fail; below `ZAZA_DOCKER_DESKTOP_LATEST` Warn (both in `.cargo/config.toml`, from the release notes). Not installed Skip. |
+| `docker.desktop-telemetry` | `AnalyticsEnabled` in `~/Library/Group Containers/group.com.docker/settings-store.json` (older: `analyticsEnabled` in `settings.json`) | On, or missing (the default is on), Warn. |
+| `docker.credentials` | `auths` in `$DOCKER_CONFIG/config.json` (default `~/.docker`) | An entry with `auth`, `identitytoken` or `password` Fail with a count only. |
 
 ### AWS Security (`checks/aws.rs`)
 
@@ -159,7 +173,7 @@ Reads `~/.aws/credentials` and `~/.aws/config` (or `AWS_SHARED_CREDENTIALS_FILE`
 | `claude-code.install` | `claude` on `PATH`, `~/.local/bin`, `~/.claude/local`, `~/.npm-global/bin`, `/opt/homebrew/bin`, `/usr/local/bin`; symlinks resolved; never executed | Real path in a Homebrew `Cellar/` or `Caskroom/` Pass; npm (`/node_modules/`, also when linked into `/opt/homebrew/bin`) or anything else Warn; not installed Info. |
 | `claude-code.user-settings` | `~/.claude/settings.json` | bypassPermissions or broad allow rules (`Bash(*)`, `Bash(curl:*)`, ...) Fail; suppressed bypass warning, `enableAllProjectMcpServers`, sandbox off Warn |
 
-Project settings (`DIR/.claude/settings*.json`) are not checked: zaza checks the machine and user, not repositories (the one exception is Git Local Security).
+Project settings (`DIR/.claude/settings*.json`) are not checked: zaza checks the machine and user, not repositories (the one exception is `git.local-credential-store`).
 
 ### OpenAI Codex Security (`checks/codex.rs`)
 
@@ -196,13 +210,15 @@ src/
     tools.rs             external tools, install hints
   output/                what the user sees
     banner.rs            the logo with its sunset gradient
+    palette.rs           the "tropical sunset" gradient (banner, category headings)
     progress.rs          "running checks..." line while the scan runs
     report.rs            text and JSON output
   checks/                one file or folder per report section, in report order
     mod.rs               registry
     support.rs           shared helpers (platform guards, Homebrew-or-not install source, shell startup file parser)
     os_security/{mod.rs, macos/{mod.rs, sharing.rs, privacy.rs}}
-    shell_security.rs  network.rs  brew.rs  docker.rs  aws.rs  tooling.rs
+    shell_security.rs  network.rs  brew.rs  aws.rs  tooling.rs
+    docker/{mod.rs, network.rs, containers.rs, desktop.rs}
     secret_names.rs      secret-name matcher and shell assignment parser (shared)
     node/{mod.rs, npm.rs, pnpm.rs, yarn.rs, bun.rs}
     git/{mod.rs, global.rs, github.rs, local.rs}
@@ -239,6 +255,6 @@ tests/
 - AirPlay Receiver access level, so "anyone on the network / everyone" can Fail.
 - `net.listening-ports`: optionally run lsof in the sudo call for a complete list when netstat gives no output; check whether a signed release binary avoids the netstat gotcha.
 - More secret name suffixes for `shell.exported-secrets` (`_TOKEN`, `_SECRET`, `AWS_SECRET_ACCESS_KEY`).
-- Docker credentials in `~/.docker/config.json`; git `safe.directory=*` and writable `core.hooksPath`.
-- `DIR` is only used by Git Local Security now; decide whether project checks stay.
+- git `safe.directory=*`.
+- `DIR` is only used by `git.local-credential-store` now; decide whether project checks stay.
 - Linux support, then Windows.

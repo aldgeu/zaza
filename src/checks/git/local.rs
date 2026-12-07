@@ -1,4 +1,4 @@
-//! Git Local Security: the configuration of the repository in DIR.
+//! Git/GitHub Security, repository part: the configuration of the repository in DIR.
 
 use super::{effective, git, helpers, is_store, shown, shown_key};
 use crate::checks::support::unix_only;
@@ -6,8 +6,8 @@ use crate::engine::check::{Category, Check, Outcome, Problem, Status};
 use crate::engine::ctx::Ctx;
 
 pub static CHECKS: &[Check] = &[Check {
-    id: "git-local.credential-store",
-    category: Category::GitLocalSecurity,
+    id: "git.local-credential-store",
+    category: Category::GitSecurity,
     name: "Git credential storage",
     rationale: "A repository's own config can set `credential.helper=store`, which overrides a \
                 safe global setting and keeps that repository's credentials in plain text.",

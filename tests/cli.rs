@@ -140,7 +140,6 @@ fn every_check_id_prefix_matches_its_section() {
             Category::ShellSecurity => "shell.",
             Category::NetworkSecurity => "net.",
             Category::GitSecurity => "git.",
-            Category::GitLocalSecurity => "git-local.",
             Category::BrewSecurity => "brew.",
             Category::NodeSecurity => "node.",
             Category::DockerSecurity => "docker.",

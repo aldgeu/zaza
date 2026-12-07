@@ -1,0 +1,11 @@
+[
+  {
+    "Id": "c-app",
+    "Image": "sha256:image-recent",
+    "Config": { "User": "app", "Image": "example/app:2" },
+    "HostConfig": { "Privileged": false, "NetworkMode": "bridge", "PidMode": "", "CapAdd": [] },
+    "Mounts": [
+      { "Type": "bind", "Source": "/home/test/project", "Destination": "/src", "RW": false }
+    ]
+  }
+]

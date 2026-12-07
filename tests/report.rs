@@ -52,6 +52,34 @@ fn verbose_adds_rationale_and_colour_adds_escape_codes() {
 }
 
 #[test]
+fn category_headings_span_the_sunset_gradient() {
+    use zaza::output::palette::sunset_step;
+    let text = report::text(&results(), false, true);
+    // Three categories: first, middle and last shade of the gradient, in report order.
+    let shades: Vec<String> = (0..3)
+        .map(|i| {
+            let style = anstyle::Style::new()
+                .fg_color(Some(sunset_step(i, 3).into()))
+                .bold();
+            format!("{style}")
+        })
+        .collect();
+    let positions: Vec<usize> = [
+        "OS Security",
+        "Shell Security",
+        "Anthropic Claude Code Security",
+    ]
+    .iter()
+    .zip(&shades)
+    .map(|(name, shade)| {
+        text.find(&format!("{shade}{name}"))
+            .unwrap_or_else(|| panic!("{name:?} not painted {shade:?} in:\n{text}"))
+    })
+    .collect();
+    assert!(positions.is_sorted());
+}
+
+#[test]
 fn json_report_has_results_and_summary() {
     let json = report::json(&results());
     assert_eq!(json["zaza"], env!("CARGO_PKG_VERSION"));

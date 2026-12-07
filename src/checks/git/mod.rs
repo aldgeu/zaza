@@ -1,5 +1,5 @@
 //! Git checks: shared helpers, plus the Git/GitHub section (`global`: user and system git
-//! config; `github`: the GitHub CLI) and Git Local Security (`local`: the repository in DIR).
+//! config; `github`: the GitHub CLI; `local`: the repository in DIR).
 
 pub mod github;
 pub mod global;

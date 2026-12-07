@@ -1,0 +1,6 @@
+[
+  { "Id": "sha256:image-old-in-use", "RepoTags": ["example/ci-runner:latest"], "Created": "2026-03-01T08:00:00.123456789Z" },
+  { "Id": "sha256:image-recent", "RepoTags": ["example/dev:1"], "Created": "2026-11-20T10:30:00+01:00" },
+  { "Id": "sha256:image-old-unused", "RepoTags": [], "Created": "2025-06-15T12:00:00Z" },
+  { "Id": "sha256:image-reproducible", "RepoTags": ["example/distroless:1"], "Created": "1970-01-01T00:00:00Z" }
+]

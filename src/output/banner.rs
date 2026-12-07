@@ -1,6 +1,7 @@
 //! The zaza logo, shown above the scan report and `--help` when colour is on.
 
-use anstyle::{RgbColor, Style};
+use super::palette::sunset;
+use anstyle::Style;
 
 const LOGO: [&str; 5] = [
     "░█████████  ░██████   ░█████████  ░██████",
@@ -10,16 +11,8 @@ const LOGO: [&str; 5] = [
     "░█████████  ░█████░██ ░█████████  ░█████░██",
 ];
 
-/// "Tropical sunset" gradient, top of the logo first.
-const SUNSET: [[u8; 3]; 5] = [
-    [255, 240, 140], // pale yellow
-    [255, 170, 80],  // peach
-    [255, 110, 110], // salmon
-    [240, 90, 170],  // pink
-    [150, 90, 220],  // lavender
-];
-
-/// The logo followed by a blank line; coloured with the sunset gradient when `color` is true.
+/// The logo followed by a blank line; coloured with the sunset gradient (top of the logo
+/// first) when `color` is true.
 pub fn render(color: bool) -> String {
     let last_row = (LOGO.len() - 1) as f32;
     let last_col = (LOGO.iter().map(|l| l.chars().count()).max().unwrap_or(1) - 1) as f32;
@@ -39,18 +32,4 @@ pub fn render(color: bool) -> String {
     }
     out.push('\n');
     out
-}
-
-fn sunset(t: f32) -> RgbColor {
-    let t = t.clamp(0.0, 1.0) * (SUNSET.len() - 1) as f32;
-    let i = (t as usize).min(SUNSET.len() - 2);
-    let f = t - i as f32;
-    let (Some(&[r0, g0, b0]), Some(&[r1, g1, b1])) = (SUNSET.get(i), SUNSET.get(i + 1)) else {
-        return RgbColor(255, 255, 255);
-    };
-    let mix = |a: u8, b: u8| {
-        let (a, b) = (f32::from(a), f32::from(b));
-        (a + (b - a) * f).round() as u8
-    };
-    RgbColor(mix(r0, r1), mix(g0, g1), mix(b0, b1))
 }

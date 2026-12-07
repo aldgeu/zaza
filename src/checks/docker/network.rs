@@ -1,12 +1,11 @@
-//! Docker Security: which interfaces published container ports listen on, and whether the
-//! Docker API is open without TLS. Covers Docker Desktop's ~/.docker/daemon.json.
+//! Docker on the network: which interfaces published container ports listen on, and
+//! whether the Docker API is open without TLS. Covers Docker Desktop's ~/.docker/daemon.json.
 
+use super::installed;
 use crate::checks::network::listeners;
-use crate::checks::support::macos_only;
 use crate::engine::check::{Category, Check, Outcome, Problem, Status, worst};
 use crate::engine::ctx::Ctx;
 use serde_json::Value;
-use std::path::PathBuf;
 
 pub static CHECKS: &[Check] = &[
     Check {
@@ -42,39 +41,6 @@ pub static CHECKS: &[Check] = &[
 
 /// The unencrypted Docker API port.
 const PLAIN_API_PORT: u16 = 2375;
-
-/// Where the docker CLI lives (Docker Desktop, Homebrew).
-fn docker_cli(ctx: &Ctx) -> Option<String> {
-    [
-        PathBuf::from("/usr/local/bin/docker"),
-        PathBuf::from("/opt/homebrew/bin/docker"),
-        ctx.home().join(".docker/bin/docker"),
-        PathBuf::from("/Applications/Docker.app/Contents/Resources/bin/docker"),
-    ]
-    .into_iter()
-    .find(|p| ctx.exists(p))
-    .map(|p| p.to_string_lossy().into_owned())
-}
-
-/// `~/.docker/daemon.json` parsed; `None` when it does not exist.
-fn daemon_config(ctx: &Ctx) -> Result<Option<Value>, Problem> {
-    let Some(text) = ctx.read_file(&ctx.home().join(".docker/daemon.json"))? else {
-        return Ok(None);
-    };
-    serde_json::from_str(&text)
-        .map(Some)
-        .map_err(|e| Problem::error(format!("cannot parse ~/.docker/daemon.json: {e}")))
-}
-
-fn installed(ctx: &Ctx) -> Result<(Option<String>, Option<Value>), Problem> {
-    macos_only(ctx)?;
-    let cli = docker_cli(ctx);
-    let config = daemon_config(ctx)?;
-    if cli.is_none() && config.is_none() {
-        return Err(Problem::skip("Docker is not installed"));
-    }
-    Ok((cli, config))
-}
 
 // ---- docker.published-ports -------------------------------------------------------------
 

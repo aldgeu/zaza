@@ -20,6 +20,19 @@ fn strip_ansi(s: &str) -> String {
 }
 
 #[test]
+fn sunset_steps_run_from_first_to_last_stop() {
+    use anstyle::RgbColor;
+    use zaza::output::palette::{sunset, sunset_step};
+    assert_eq!(sunset_step(0, 12), RgbColor(255, 240, 140));
+    assert_eq!(sunset_step(11, 12), RgbColor(150, 90, 220));
+    assert_eq!(sunset_step(0, 1), sunset(0.0));
+    let steps: Vec<RgbColor> = (0..12).map(|i| sunset_step(i, 12)).collect();
+    for pair in steps.windows(2) {
+        assert_ne!(pair[0], pair[1], "every category gets its own shade");
+    }
+}
+
+#[test]
 fn plain_banner_has_no_escape_codes() {
     let plain = render(false);
     assert!(!plain.contains('\x1b'));

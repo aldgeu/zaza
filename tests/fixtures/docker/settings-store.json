@@ -1,0 +1,8 @@
+{
+  "AnalyticsEnabled": true,
+  "AutoDownloadUpdates": true,
+  "EnableDefaultDockerSocket": false,
+  "ExtensionsEnabled": true,
+  "SettingsVersion": 43,
+  "UseVirtualizationFramework": true
+}

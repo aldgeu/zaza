@@ -1,7 +1,8 @@
 //! Turns check results into the coloured terminal report and the JSON file.
 
+use super::palette::sunset_step;
 use crate::cli::ColorChoice;
-use crate::engine::check::{Check, Outcome, Status};
+use crate::engine::check::{Category, Check, Outcome, Status};
 use anstyle::{AnsiColor, Style};
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
@@ -54,6 +55,35 @@ fn paint(text: &str, style: Style, color: bool) -> String {
     }
 }
 
+/// Category headings in order of first appearance, each painted with its own shade of the
+/// sunset gradient, spread evenly over however many categories there are.
+fn headings(categories: impl Iterator<Item = Category>, color: bool) -> Vec<(Category, String)> {
+    let mut order: Vec<Category> = Vec::new();
+    for c in categories {
+        if !order.contains(&c) {
+            order.push(c);
+        }
+    }
+    let count = order.len();
+    order
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let style = Style::new()
+                .fg_color(Some(sunset_step(i, count).into()))
+                .bold();
+            (c, paint(&c.to_string(), style, color))
+        })
+        .collect()
+}
+
+fn heading(headings: &[(Category, String)], category: Category) -> &str {
+    headings
+        .iter()
+        .find(|(c, _)| *c == category)
+        .map_or("", |(_, h)| h.as_str())
+}
+
 pub fn counts(results: &[CheckResult]) -> BTreeMap<Status, usize> {
     let mut counts = BTreeMap::new();
     for r in results {
@@ -65,15 +95,13 @@ pub fn counts(results: &[CheckResult]) -> BTreeMap<Status, usize> {
 /// The terminal report. Results must already be in report order.
 pub fn text(results: &[CheckResult], verbose: bool, color: bool) -> String {
     let dim = Style::new().fg_color(Some(AnsiColor::BrightBlack.into()));
+    let headings = headings(results.iter().map(|r| r.check.category), color);
     let mut out = format!("zaza {}\n", env!("CARGO_PKG_VERSION"));
     let mut category = None;
     for r in results {
         if category != Some(r.check.category) {
             category = Some(r.check.category);
-            out.push_str(&format!(
-                "\n{}\n",
-                paint(&r.check.category.to_string(), Style::new().bold(), color)
-            ));
+            out.push_str(&format!("\n{}\n", heading(&headings, r.check.category)));
         }
         let status = r.outcome.status;
         out.push_str(&format!(
@@ -122,15 +150,13 @@ pub fn check_list(checks: &[&Check], color: bool) -> String {
         .map(|c| c.name.chars().count())
         .max()
         .unwrap_or(0);
+    let headings = headings(checks.iter().map(|c| c.category), color);
     let mut out = String::new();
     let mut category = None;
     for c in checks {
         if category != Some(c.category) {
             category = Some(c.category);
-            out.push_str(&format!(
-                "\n{}\n",
-                paint(&c.category.to_string(), Style::new().bold(), color)
-            ));
+            out.push_str(&format!("\n{}\n", heading(&headings, c.category)));
         }
         // Pad before painting: escape codes would throw the column widths off.
         let name = format!("{:<name_width$}", c.name);

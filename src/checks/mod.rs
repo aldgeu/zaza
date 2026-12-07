@@ -28,7 +28,7 @@ fn after_os() -> Vec<&'static Check> {
     checks.extend(git::local::CHECKS);
     checks.extend(brew::CHECKS);
     checks.extend(node::all());
-    checks.extend(docker::CHECKS);
+    checks.extend(docker::all());
     checks.extend(aws::CHECKS);
     checks.extend(claude_code::CHECKS);
     checks.extend(codex::CHECKS);
